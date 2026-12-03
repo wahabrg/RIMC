@@ -11,7 +11,7 @@ This is the Python implementation of **RIMC** (Reverse Engineering of Behavioral
 - No source code or static analysis is used.
 - Traces are assumed to come from a well-structured SD with properly nested fragments whose boundaries align across traces.
 
-Pure Python 3 standard library: no requirements file, no build step, no linter config. `tests/` is empty, so there is no test suite.
+Pure Python 3 standard library: no requirements file, no build step, no linter config.
 
 ## Paper concepts → code
 
@@ -57,6 +57,18 @@ Things to know before running:
 - `main.py` calls `os.system('cls')` at import time.
 - Output is very verbose debug `print`s, then the PlantUML text.
 - Some files (for example `detection/alternatives.py`) are not valid UTF-8 (they contain legacy-encoded emoji in comments). Edit them with shell tools that keep the encoding, or ask before converting them.
+
+## Tests
+
+```
+python -m unittest                              # everything, about 2 s
+RIMC_SKIP_DATASETS=1 python -m unittest         # unit tests only
+python -m unittest tests.test_units.FactoringTests.test_dense_product_generalizes   # one test
+```
+
+- `tests/test_units.py`: in-process tests of the FSM export (paper Fig. 5 → Fig. 6), alt/opt factoring (includes a randomized "never drops an operand" check), the matcher, loop rules, the blocs parser and comparison, and the abstraction bookkeeping.
+- `tests/test_datasets.py`: runs every folder in `tests/datasets.json` through the whole pipeline. Each folder runs in its own subprocess (`tests/dataset_check.py`) because of the module-level globals, in a temp directory, in parallel. A dataset fails if the pipeline errors, the FSM rejects an input trace, an abstraction level no longer reproduces the traces, the result differs from the reference model, or the FSM has more states than `max_states`. Lower `max_states` when a change shrinks a model; raising it means accepting a regression.
+- `python tests/dataset_check.py <folder> [reference]` prints that JSON report for a single folder.
 
 ## Trace input format
 

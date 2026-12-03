@@ -1,0 +1,345 @@
+"""Unit tests for individual pipeline components (fast, in-process)."""
+
+import contextlib
+import io
+import os
+import random
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from core.model import Node                                       # noqa: E402
+from core.fragment import FragmentRef                             # noqa: E402
+from core.message import Message                                  # noqa: E402
+from core.trace import Trace                                      # noqa: E402
+from detection.alternatives import (                              # noqa: E402
+    factor_operands, refine_alt_structure,
+)
+from detection.loop import is_bounded_repetition, run_lengths     # noqa: E402
+from export.fsm import build_fsm, to_dot                          # noqa: E402
+from evaluation.compare import (                                  # noqa: E402
+    accepts_sequence, difference, from_fsm, parse_blocs,
+)
+from reconstruction.matcher import (                              # noqa: E402
+    accepts, match_ends, match_node, split_strict,
+)
+
+
+def m(x):
+    return Node("message", value=x)
+
+
+def S(*xs):
+    return Node("strict", list(xs))
+
+
+def A(*xs):
+    return Node("alt", list(xs))
+
+
+def O(x):
+    return Node("opt", [x])
+
+
+def L(x):
+    return Node("loop", [x])
+
+
+class _Msg:
+    def __init__(self, identifier):
+        self.identifier = identifier
+
+
+def quiet():
+    return contextlib.redirect_stdout(io.StringIO())
+
+
+def canonical(node):
+    """Node with alt operands sorted (alt order does not matter)."""
+    if node is None or node.is_message:
+        return node
+    ops = [canonical(c) for c in node.operands]
+    if node.is_alt:
+        ops.sort(key=repr)
+    return Node(node.operator, ops, node.value)
+
+
+def language(node, cap=5000):
+    """Finite language of a loop-free node, as a set of tuples."""
+    if node is None:
+        return {()}
+    if node.is_message:
+        return {(node.value,)}
+    if node.is_strict:
+        out = {()}
+        for c in node.operands:
+            out = {a + b for a in out for b in language(c, cap)}
+            assert len(out) <= cap
+        return out
+    if node.is_alt:
+        return set().union(*(language(c, cap) for c in node.operands))
+    if node.is_opt:
+        return {()} | language(node.operand, cap)
+    raise ValueError(node.operator)
+
+
+# ---------------------------------------------------------------
+# SD -> FSM (paper Table 11)
+# ---------------------------------------------------------------
+
+class FsmExportTests(unittest.TestCase):
+
+    def test_paper_running_example_gives_figure_6(self):
+        # Fig. 5: strict(m1, m2, alt(loop(m4), m3), m5, opt(m4))
+        sd = S(m(1), m(2), A(L(m(4)), m(3)), m(5), O(m(4)))
+        fsm = build_fsm(sd)
+        self.assertEqual(len(fsm.states), 7)
+        self.assertEqual(len(fsm.transitions), 8)
+        self.assertEqual(len(fsm.finals), 2)
+        auto = from_fsm(fsm)
+        for seq in (["M1", "M2", "M3", "M5"],
+                    ["M1", "M2", "M4", "M4", "M4", "M5", "M4"]):
+            self.assertTrue(accepts_sequence(auto, seq), seq)
+        for seq in (["M1", "M2", "M5"],                 # alt needs a branch
+                    ["M1", "M2", "M3", "M4", "M5"]):    # no mixing
+            self.assertFalse(accepts_sequence(auto, seq), seq)
+
+    def test_loop_needs_one_iteration(self):
+        auto = from_fsm(build_fsm(S(m(1), L(m(2)), m(3))))
+        self.assertFalse(accepts_sequence(auto, ["M1", "M3"]))
+        self.assertTrue(accepts_sequence(auto, ["M1", "M2", "M3"]))
+        self.assertTrue(accepts_sequence(auto, ["M1", "M2", "M2", "M3"]))
+
+    def test_nested_loop_does_not_leak_into_alt(self):
+        # back edge of loop(a) must not allow b after a
+        auto = from_fsm(build_fsm(A(L(m(1)), m(2))))
+        self.assertTrue(accepts_sequence(auto, ["M1", "M1"]))
+        self.assertFalse(accepts_sequence(auto, ["M1", "M2"]))
+
+    def test_text_labels_and_dot_output(self):
+        fsm = build_fsm(S(m("C0[O1]:C1[O2].M1()"), O(m("x\"y"))))
+        dot = to_dot(fsm)
+        self.assertIn('label="C0[O1]:C1[O2].M1()"', dot)
+        self.assertIn('label="x\\"y"', dot)
+        self.assertIn("doublecircle", dot)
+
+
+# ---------------------------------------------------------------
+# Alt / opt factoring (paper Algorithm 3)
+# ---------------------------------------------------------------
+
+class FactoringTests(unittest.TestCase):
+
+    def assertExact(self, operands, node):
+        self.assertEqual(language(node), {tuple(o) for o in operands})
+
+    def test_optional_suffix_stays_a_suffix(self):
+        ops = [[0, 1], [0, 1, 2], [11], [11, 2]]
+        node = factor_operands(ops)
+        self.assertEqual(canonical(node),
+                         canonical(S(A(S(m(0), m(1)), m(11)), O(m(2)))))
+
+    def test_empty_operand_as_product_combination(self):
+        ops = [[], [8, 15], [14], [14, 8, 15]]
+        node = factor_operands(ops)
+        self.assertEqual(node, S(O(m(14)), O(S(m(8), m(15)))))
+
+    def test_shared_message_in_both_choices(self):
+        # traces6: opt(alt(1, 5, 2)) . alt(2 3, 6)
+        ops = [[1, 2, 3], [1, 6], [2, 2, 3], [2, 3],
+               [2, 6], [5, 2, 3], [5, 6], [6]]
+        node = factor_operands(ops)
+        self.assertExact(ops, node)
+        self.assertEqual(canonical(node),
+                         canonical(S(O(A(m(1), m(5), m(2))),
+                                     A(S(m(2), m(3)), m(6)))))
+
+    def test_dense_product_generalizes(self):
+        # traces8: 4 heads x 4 optional middles, one combination unseen
+        heads = [1, 10, 14, 2]
+        mids = [[], [11, 12], [13], [15]]
+        ops = [[h] + mid + [2] for h in heads for mid in mids
+               if not (h == 1 and mid == [15])]
+        node = factor_operands(ops)
+        self.assertTrue(all(accepts(node, o) for o in ops))
+        self.assertTrue(accepts(node, [1, 15, 2]))
+        self.assertEqual(len(language(node)), 16)
+
+    def test_sparse_product_does_not_generalize(self):
+        ops = [[1, 3], [1, 4], [2, 3]]        # 3 of 4 combinations
+        node = factor_operands(ops)
+        self.assertExact(ops, node)
+
+    def test_single_operand_with_empty_is_opt(self):
+        self.assertEqual(factor_operands([[], [5, 6]]), O(S(m(5), m(6))))
+        self.assertIsNone(factor_operands([[], []]))
+
+    def test_never_drops_an_operand(self):
+        rng = random.Random(7)
+        for _ in range(400):
+            ops = [
+                [rng.randrange(6) for _ in range(rng.randrange(5))]
+                for _ in range(rng.randrange(1, 9))
+            ]
+            node = factor_operands(ops)
+            for op in ops:
+                self.assertTrue(accepts(node, op), (ops, node, op))
+
+    def test_refine_alt_structure_covers_operands(self):
+        ops = [[3, 4], [], [3, 4, 5], [6]]
+        with quiet():
+            node = refine_alt_structure(ops, 0)
+        self.assertEqual(ops, [[3, 4], [], [3, 4, 5], [6]])  # not mutated
+        for op in ops:
+            self.assertTrue(accepts(node, op))
+
+
+# ---------------------------------------------------------------
+# Matching
+# ---------------------------------------------------------------
+
+class MatcherTests(unittest.TestCase):
+
+    def test_alt_explores_every_branch(self):
+        node = A(m(28), S(m(28), m(30), m(31)))
+        self.assertEqual(match_ends([28, 30, 31], node, 0), {1, 3})
+        trace = [_Msg(x) for x in (28, 30, 31)]
+        self.assertEqual(match_node(trace, node, 0).end, 3)
+
+    def test_split_strict_chooses_spans_jointly(self):
+        node = S(O(A(m(1), m(2))), A(S(m(2), m(3)), m(6)))
+        self.assertEqual(split_strict([2, 3], node, 0), [(0, 0), (0, 2)])
+        self.assertEqual(split_strict([2, 6], node, 0), [(0, 1), (1, 2)])
+        self.assertIsNone(split_strict([3], node, 0))
+
+    def test_accepts_whole_sequence_only(self):
+        node = S(m(1), O(m(2)))
+        self.assertTrue(accepts(node, [1]))
+        self.assertTrue(accepts(node, [1, 2]))
+        self.assertFalse(accepts(node, [1, 2, 2]))
+        self.assertTrue(accepts(None, []))
+
+
+# ---------------------------------------------------------------
+# Loops
+# ---------------------------------------------------------------
+
+class LoopTests(unittest.TestCase):
+
+    def seg(self, ids):
+        return [_Msg(x) for x in ids]
+
+    def test_run_lengths(self):
+        self.assertEqual(run_lengths([9, 9, 9, 1, 9, 9], [9]), [3, 2])
+        self.assertEqual(run_lengths([1, 2, 1, 2, 3], [1, 2]), [2])
+
+    def test_fixed_repetition_is_not_a_loop(self):
+        group = [self.seg([9] * 6 + [0]), self.seg([9] * 7 + [0])]
+        self.assertTrue(is_bounded_repetition(group, [9]))
+
+    def test_varying_repetition_is_a_loop(self):
+        group = [self.seg([9] * 4), self.seg([9] * 9)]
+        self.assertFalse(is_bounded_repetition(group, [9]))
+
+    def test_split_runs_are_a_loop(self):
+        group = [self.seg([9] * 4 + [1] + [9] * 4)]
+        self.assertFalse(is_bounded_repetition(group, [9]))
+
+
+# ---------------------------------------------------------------
+# Reference models and comparison
+# ---------------------------------------------------------------
+
+BLOCS = """
+C0[O1]
+C1[O2]
+
+BlocList id=1
+\tCall id=2 call=C0[O1]:C1[O2].M1()
+\t\tCall id=3 call=C1[O2]:C0[O1].M2()
+\t\tClosing Call id=3
+\tClosing Call id=2
+\tAlt id=4
+\tCond 1 p=0.5:
+\t\tCall id=5 call=C0[O1]:C1[O2].M3()
+\t\tClosing Call id=5
+\tElse p=0.5:
+\t\tOpt id=6 p=0.3
+\t\t\tCall id=7 ref=5 call=C0[O1]:C1[O2].M4()
+\t\t\tClosing Call id=7 ref=5
+\t\tEnd Opt
+\tEnd Alt
+End BlocList
+"""
+
+
+class ReferenceTests(unittest.TestCase):
+
+    def test_parse_blocs(self):
+        a = "C0[O1]:C1[O2].M1()"
+        b = "C1[O2]:C0[O1].M2()"
+        c = "C0[O1]:C1[O2].M3()"
+        d = "C0[O1]:C1[O2].M4()"
+        tree = parse_blocs(BLOCS)
+        self.assertEqual(
+            language(tree),
+            {(a, b, c), (a, b, d), (a, b)},
+        )
+
+    def test_parse_errors(self):
+        with self.assertRaises(ValueError):
+            parse_blocs("BlocList id=1\nAlt id=2\nEnd Alt\nEnd BlocList")
+        with self.assertRaises(ValueError):
+            parse_blocs("BlocList id=1\nCall id=2 call=X\n")
+
+    def test_difference(self):
+        ref = from_fsm(build_fsm(S(m("a"), O(m("b")))))
+        same = from_fsm(build_fsm(A(m("a"), S(m("a"), m("b")))))
+        more = from_fsm(build_fsm(S(m("a"), O(L(m("b"))))))
+        self.assertIsNone(difference(ref, same))
+        self.assertEqual(difference(ref, more), (["a", "b", "b"], False))
+
+
+# ---------------------------------------------------------------
+# Abstraction bookkeeping
+# ---------------------------------------------------------------
+
+class AbstractionTests(unittest.TestCase):
+
+    def test_pass_through_message_refers_to_lower_level_id(self):
+        from core.combinedMessage import CombinedMessage
+        from reconstruction.abstract import extract_fragment
+
+        cm = CombinedMessage(0, m(8), 0)       # level-0 wrapper of message 8
+        self.assertNotEqual(cm.identifier, 8)
+        self.assertEqual(extract_fragment(cm), m(cm.identifier))
+
+    def test_last_permanent_block_shortened_for_other_traces(self):
+        import Normalization.normalize as normalize
+        from detection.permanent import (
+            assign_permanent_CF, assign_permanent_order, detect_permanents,
+        )
+
+        def trace(methods):
+            return Trace([Message("C0", "O1", "C1", "O2", x)
+                          for x in methods])
+
+        traces = normalize.normalize_traces([
+            trace(["M1", "M2", "M3"]),          # trace 0 ends in a block
+            trace(["M1", "M2", "M9", "M3"]),    # the block is split here
+        ])
+        with quiet():
+            ordered = detect_permanents(traces)
+            assign_permanent_order(traces, ordered, 0)
+            assign_permanent_CF(traces, 0)
+
+        for tr in traces:
+            for msg in tr:
+                if msg.permanentOrder is not None:
+                    self.assertIsInstance(msg.combinedFragment, FragmentRef)
+
+
+if __name__ == "__main__":
+    unittest.main()

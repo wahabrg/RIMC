@@ -193,6 +193,16 @@ def _labels(auto, states):
     return {lab for s in states for lab, _ in auto.out.get(s, ())}
 
 
+def accepts_sequence(auto, labels):
+    """True if the FSM accepts the message sequence (list of labels)."""
+    states = frozenset([auto.initial])
+    for label in labels:
+        states = _step(auto, states, label)
+        if not states:
+            return False
+    return bool(states & auto.finals)
+
+
 def difference(a, b):
     """
     Shortest sequence accepted by exactly one of a, b, as

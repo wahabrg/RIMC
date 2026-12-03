@@ -1,0 +1,83 @@
+{
+  "_comment": "Trace folders checked by tests/test_datasets.py. max_states is the FSM size when the entry was recorded: a larger FSM fails the test (a regression); a smaller one passes, and the value can then be lowered.",
+  "datasets": [
+    {
+      "folder": "dataset/traces",
+      "max_states": 7
+    },
+    {
+      "folder": "dataset/traces3",
+      "max_states": 4
+    },
+    {
+      "folder": "dataset/traces4",
+      "max_states": 6
+    },
+    {
+      "folder": "dataset/traces5",
+      "max_states": 12
+    },
+    {
+      "folder": "dataset/traces6",
+      "max_states": 6
+    },
+    {
+      "folder": "dataset/traces7",
+      "max_states": 14
+    },
+    {
+      "folder": "dataset/traces8",
+      "reference": "dataset/blocs_sd_model8.txt",
+      "max_states": 13
+    },
+    {
+      "folder": "dataset/traces9",
+      "max_states": 8
+    },
+    {
+      "folder": "dataset/traces10",
+      "reference": "dataset/blocs_sd_model10.txt",
+      "max_states": 13
+    },
+    {
+      "folder": "dataset/traces11",
+      "max_states": 3
+    },
+    {
+      "folder": "dataset/traces12",
+      "reference": "dataset/blocs_sd_model12.txt",
+      "max_states": 30
+    },
+    {
+      "folder": "dataset/traces13",
+      "reference": "dataset/blocs_sd_model13.txt",
+      "max_states": 31
+    },
+    {
+      "folder": "dataset/traces14f",
+      "max_states": 42
+    },
+    {
+      "folder": "dataset/traces15",
+      "max_states": 69
+    },
+    {
+      "folder": "dataset/traces16",
+      "max_states": 4
+    },
+    {
+      "folder": "dataset/traces00",
+      "max_states": 92
+    },
+    {
+      "folder": "dataset/program/Uniform_traces",
+      "reference": "dataset/program/blocs_sd_model.txt",
+      "max_states": 10
+    },
+    {
+      "folder": "dataset/program/StateVector_traces_prandom=0,2_nbvars=20",
+      "reference": "dataset/program/blocs_sd_model.txt",
+      "max_states": 10
+    }
+  ]
+}
