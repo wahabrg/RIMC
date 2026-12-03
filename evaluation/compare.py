@@ -21,7 +21,10 @@ Blocs format (indentation is ignored; nesting comes from the keywords):
     Else p=...:
     End Alt
     Opt id=N p=... ... End Opt     optional
-    Loop id=N ... End Loop         loop (one or more iterations)
+    Loop id=N ... End Loop         loop, zero or more iterations: read as
+                                   opt(loop(...)) since RIMC's loop means
+                                   one or more (CARE's Biased, Unbiased and
+                                   StateVector traces skip loops)
 """
 
 import re
@@ -102,7 +105,7 @@ def parse_blocs(text):
             take("Loop")
             body = sequence(("End Loop",))
             take("End Loop")
-            return Node("loop", [body])
+            return Node("opt", [Node("loop", [body])])
 
         if line.startswith("Alt"):
             take("Alt")

@@ -17,7 +17,9 @@ from core.trace import Trace                                      # noqa: E402
 from detection.alternatives import (                              # noqa: E402
     factor_operands, refine_alt_structure,
 )
-from detection.loop import is_bounded_repetition, run_lengths     # noqa: E402
+from detection.loop import (                                      # noqa: E402
+    find_alt_loops, is_bounded_repetition, process_loops, run_lengths,
+)
 from export.fsm import build_fsm, to_dot                          # noqa: E402
 from evaluation.compare import (                                  # noqa: E402
     accepts_sequence, difference, from_fsm, parse_blocs,
@@ -50,6 +52,7 @@ def L(x):
 class _Msg:
     def __init__(self, identifier):
         self.identifier = identifier
+        self.combinedFragment = None
 
 
 def quiet():
@@ -247,6 +250,65 @@ class LoopTests(unittest.TestCase):
         group = [self.seg([9] * 4 + [1] + [9] * 4)]
         self.assertFalse(is_bounded_repetition(group, [9]))
 
+    def looped(self, group):
+        """Per trace, which messages process_loops put in a loop."""
+        with quiet():
+            process_loops(group, 0)
+        return [[msg.combinedFragment is not None for msg in seg]
+                for seg in group]
+
+    def test_short_runs_of_a_loop_are_marked_too(self):
+        # inner loop of loop(1 loop(2)): runs of 1-3 iterations as well
+        group = [self.seg([1, 2, 1, 2, 2, 2, 2, 1, 2, 2]),
+                 self.seg([1, 2, 2, 1, 2])]
+        marks = self.looped(group)
+        for seg, mk in zip(group, marks):
+            self.assertEqual(mk, [msg.identifier == 2 for msg in seg])
+
+    def test_outer_pattern_overlapping_inner_loop_is_left(self):
+        group = [self.seg([1, 2] * 5), self.seg([1, 2, 2, 2, 2, 2])]
+        marks = self.looped(group)
+        self.assertEqual(marks[0], [False, True] * 5)
+
+    def test_mandatory_repetitions_stay_outside_the_loop(self):
+        # every trace repeats 9 at least 3 times: 9 9 loop(9)
+        group = [self.seg([9] * n) for n in (3, 3, 3, 8, 5, 3)]
+        for seg, mk in zip(group, self.looped(group)):
+            self.assertEqual(mk, [False, False] + [True] * (len(seg) - 2))
+
+    def test_loop_over_alt(self):
+        group = [self.seg([0, 4, 6, 6, 5, 4, 5, 5, 4, 1]),
+                 self.seg([0, 5, 5, 6, 4, 4, 6, 1]),
+                 self.seg([0, 6, 5, 1])]
+        self.assertEqual(find_alt_loops(group), [{(4,), (5,), (6,)}])
+        for seg, mk in zip(group, self.looped(group)):
+            self.assertEqual(mk, [x in (4, 5, 6) for x in
+                                  (msg.identifier for msg in seg)])
+
+    def test_loop_over_alt_with_a_sequence_branch(self):
+        # loop(alt(1, 3 4, 2)): 3 is always followed by 4
+        group = [self.seg([0, 1, 3, 4, 3, 4, 2, 1, 2, 2, 1, 3, 4]),
+                 self.seg([0, 3, 4, 2, 2, 1, 1, 3, 4, 2]),
+                 self.seg([0, 2, 3, 4, 1])]
+        self.assertEqual(find_alt_loops(group), [{(1,), (2,), (3, 4)}])
+        for seg, mk in zip(group, self.looped(group)):
+            self.assertEqual(mk, [False] + [True] * (len(seg) - 1))
+
+    def test_nested_loop_is_not_loop_over_alt(self):
+        # loop(8 loop(9)): every pair occurs, but runs always start with 8
+        group = [self.seg([8, 9, 9, 8, 8, 9]), self.seg([8, 8, 9, 8])]
+        self.assertEqual(find_alt_loops(group), [])
+
+    def test_fixed_body_is_not_loop_over_alt(self):
+        group = [self.seg([1, 2] * 4), self.seg([2, 1] * 3)]
+        self.assertEqual(find_alt_loops(group), [])
+
+    def test_rare_minimum_is_chance(self):
+        # minimum 3 reached by one trace out of six: plain loop(9)
+        group = [self.seg([9] * n) for n in (3, 4, 6, 8, 5, 7)]
+        for mk in self.looped(group):
+            self.assertTrue(all(mk))
+
 
 # ---------------------------------------------------------------
 # Reference models and comparison
@@ -287,6 +349,19 @@ class ReferenceTests(unittest.TestCase):
             language(tree),
             {(a, b, c), (a, b, d), (a, b)},
         )
+
+    def test_loop_means_zero_or_more(self):
+        tree = parse_blocs("\n".join([
+            "BlocList id=1",
+            "Call id=2 call=A", "Closing Call id=2",
+            "Loop id=3",
+            "Call id=4 call=B", "Closing Call id=4",
+            "End Loop",
+            "End BlocList",
+        ]))
+        auto = from_fsm(build_fsm(tree))
+        for word in (["A"], ["A", "B"], ["A", "B", "B"]):
+            self.assertTrue(accepts_sequence(auto, word), word)
 
     def test_parse_errors(self):
         with self.assertRaises(ValueError):
@@ -339,6 +414,39 @@ class AbstractionTests(unittest.TestCase):
             for msg in tr:
                 if msg.permanentOrder is not None:
                     self.assertIsInstance(msg.combinedFragment, FragmentRef)
+
+    def permanent_traces(self, *method_lists):
+        import Normalization.normalize as normalize
+        from detection.permanent import (
+            assign_permanent_CF, assign_permanent_order, detect_permanents,
+        )
+        traces = normalize.normalize_traces([
+            Trace([Message("C0", "O1", "C1", "O2", x) for x in methods])
+            for methods in method_lists
+        ])
+        with quiet():
+            ordered = detect_permanents(traces)
+            assign_permanent_order(traces, ordered, 0)
+            assign_permanent_CF(traces, 0)
+        return traces
+
+    def test_adjacent_equal_permanent_blocks_stay_apart(self):
+        from detection.permanent import build_groups
+        from reconstruction.abstract import lift_to_combined_traces
+
+        # M1 twice in both traces: two blocks, adjacent only in trace 0
+        traces = self.permanent_traces(["M1", "M1"], ["M1", "M2", "M1"])
+        groups = build_groups(traces, 2)
+        self.assertEqual(len(groups), 5)            # F P F P F
+        combined = lift_to_combined_traces(traces, 0)
+        self.assertEqual([len(tr) for tr in combined], [2, 3])
+
+    def test_no_permanent_messages(self):
+        from detection.permanent import detectPerm
+        traces = self.permanent_traces(["M1"], ["M1", "M1"])
+        with quiet():
+            ordered, found = detectPerm(traces, [], 0)
+        self.assertEqual((ordered, found), ([], []))
 
 
 if __name__ == "__main__":

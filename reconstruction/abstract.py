@@ -102,6 +102,15 @@ def get_node(msg):
         msg.combinedFragment.id
     )
 
+def _new_gsd_block(prev, msg):
+    """Two equal GSD blocks (same reused calls) that are adjacent in this
+    trace are still separate permanent blocks."""
+    return (
+        getattr(msg.combinedFragment, "operator", None) == "GSD"
+        and getattr(prev, "permanentBlock", None)
+        != getattr(msg, "permanentBlock", None)
+    )
+
 def to_combined_trace(trace,current_level, registry):
 
     combined = []
@@ -138,6 +147,7 @@ def to_combined_trace(trace,current_level, registry):
         while (
             j < len(trace)
             and trace[j].combinedFragment == cf
+            and not _new_gsd_block(trace[j - 1], trace[j])
         ):
             block.append(trace[j])
             j += 1

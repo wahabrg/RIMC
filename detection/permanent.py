@@ -1,15 +1,19 @@
 from difflib import SequenceMatcher
 from collections import Counter
+from itertools import count as _count
 
 from core.combinedMessage import CombinedMessage
 from core.fragment import FragmentRef, fragmentRegistry
 from core.model import Node
-from detection.alternatives import refine_alt_structure
+from detection.alternatives import normalize_node, refine_alt_structure
 from detection.loop import  process_loops
 from reconstruction.abstract import assign_structure, lift_to_combined_traces
-from reconstruction.merge import merge_final_traces
 
 globaltraceslevels =[]
+
+# unique id per GSD block, so equal blocks that happen to be adjacent in
+# one trace are not merged into one (calls reused by 'existing' blocks)
+_block_ids = _count()
 
 def count_identifiers(trace):
     return Counter(msg.identifier for msg in trace)
@@ -58,194 +62,76 @@ def find_ordered_permanents(normal_traces, candidate_ids):
     return common_seq
 
 def assign_permanent_order(normal_traces, ordered_ids, start_order):
-    order_map = {}
+    """
+    Give the permanent messages of every trace the orders start_order,
+    start_order + 1, ... by matching ordered_ids (a common subsequence of all
+    traces) as the leftmost subsequence of each trace. Every trace then has
+    the same permanents in the same order, which the segment alignment
+    (build_groups) relies on. All other messages get permanentOrder None.
+    """
 
-    # Build occurrence-level sequence index (not per trace)
-    for idx, msg_id in enumerate(ordered_ids):
-        order_map.setdefault(msg_id, []).append(start_order + idx)
-    # print('ordermap/; ', order_map)
-    # Now assign per trace using occurrence matching
     for trace in normal_traces:
-        local_count = {}
-        # print('ordermap: ', order_map, ' len: ', len(trace))
+        k = 0
         for msg in trace:
-            # print ('local ount: ', local_count, ' order: ', msg.order, ' id: ', msg.identifier)
-            if msg.identifier in order_map:
-                # print ('yes: ', msg.identifier)
-                count = local_count.get(msg.identifier, 0)
-
-                if count < len(order_map[msg.identifier]):
-                    msg.permanentOrder = order_map[msg.identifier][count]
-                    msg.combinedFragment = 'GSD'
-                    local_count[msg.identifier] = count + 1
-                else:
-                    msg.permanentOrder = None
-                    # print ('no: ', msg.identifier)
-            else:                
+            if k < len(ordered_ids) and msg.identifier == ordered_ids[k]:
+                msg.permanentOrder = start_order + k
+                msg.combinedFragment = 'GSD'
+                k += 1
+            else:
                 msg.permanentOrder = None
+                msg.permanentBlock = None
+
+        if k != len(ordered_ids):
+            raise ValueError(
+                "permanent sequence is not a subsequence of every trace"
+            )
 
     return start_order + len(ordered_ids)
 
+
 def assign_permanent_CF(normal_traces, current_level):
-    trace0 = normal_traces [0]
-    lgth = len(trace0)
-    
-    gsdPermIdSeq = []
-    gsdPermSeqStart = 0
-    gsdPermSeqEnd = 0
-    firstmesg = True
-    startseq = False
-    indx = 0
-    while indx < len(trace0):
-        msg = trace0[indx]
-        # for indx,msg in enumerate(trace0):
-        # print ('indx - msg: ',indx, msg.identifier)        
-        if msg.permanentOrder is not None:
-            if not firstmesg:
-                gsdPermIdSeq.append (msg.identifier) # next seq perm msg
-                # print ('seq',msg)
-            else:
-                gsdPermIdSeq = [msg.identifier] # first seq perm message 
-                gsdPermSeqStart = msg.permanentOrder
-                firstmesg = False
-                startseq = True
-                # print ('first',msg)
-            gsdPermSeqEnd = msg.permanentOrder
+    """
+    Group the permanent messages into GSD blocks: two consecutive
+    permanents are in the same block when they are adjacent in every trace.
+    Each block becomes the fragment strict(its messages), assigned to its
+    messages in all traces.
+    """
+
+    positions = [
+        [i for i, msg in enumerate(trace) if msg.permanentOrder is not None]
+        for trace in normal_traces
+    ]
+    count = len(positions[0])
+    if count == 0:
+        return
+
+    blocks = [[0]]
+    for k in range(1, count):
+        adjacent = all(pos[k] == pos[k - 1] + 1 for pos in positions)
+        if adjacent:
+            blocks[-1].append(k)
         else:
-            if startseq: # end of perm seq
-                print ('perm sequence: ',gsdPermIdSeq)
-                # print (gsdPermSeqStart)
-                gsdPermSeqEndprev = gsdPermSeqEnd
-                print ('indx:', indx,'gsdPermSeqEnd:',gsdPermSeqEnd)
-                gsdPermIdSeq, gsdPermSeqEnd = compareCFgroup (normal_traces, gsdPermSeqStart, gsdPermSeqEnd, gsdPermIdSeq)              
-                indx = indx -(gsdPermSeqEndprev - gsdPermSeqEnd)-1
-                print ('gsdPermIdSeq, gsdPermSeqEnd: ',gsdPermIdSeq, ' , ', gsdPermSeqEnd, ' indx:',indx)
-                adaptPermCF (normal_traces, gsdPermSeqStart, gsdPermIdSeq, gsdPermSeqEnd, current_level)
-                
-                gsdPermSeqStart = 0
-                gsdPermSeqEnd = 0
-                gsdPermIdSeq = []
-                firstmesg = True
-                startseq = False
-        if indx == len(trace0)-1:
-            if startseq:
-                print ('last perm sequence: ',gsdPermIdSeq)
-                # print (gsdPermSeqStart)
-                
-                # The block may have to be shortened to fit the other traces;
-                # the permanents after it then start a new block (as for a
-                # block followed by a non-permanent message above).
-                gsdPermSeqEndprev = gsdPermSeqEnd
-                gsdPermIdSeq, gsdPermSeqEnd = compareCFgroup (normal_traces, gsdPermSeqStart, gsdPermSeqEnd, gsdPermIdSeq)              
-                indx = indx -(gsdPermSeqEndprev - gsdPermSeqEnd)
-                adaptPermCF (normal_traces, gsdPermSeqStart, gsdPermIdSeq, gsdPermSeqEnd, current_level)
-                
-                gsdPermSeqStart = 0
-                gsdPermSeqEnd = 0
-                gsdPermIdSeq = []
-                firstmesg = True
-                startseq = False
-        indx += 1
-                
-def compareCFgroup (normal_traces, gsdPermSeqStart, gsdPermSeqEnd, gsdPermIdSeq):
-    for trace in normal_traces [1:]:
-                    start =False
-                    gsdPermIdSeq2 = []
-                    gsdPermSeqStart2 = 0
-                    gsdPermSeqEnd2 = 0
-                    firstmesg2 = True
-                    
-                    for msg2 in trace:
-                        if msg2.permanentOrder == gsdPermSeqStart:
-                            start =True
-                            gsdPermSeqStart2 = msg2.permanentOrder
-                        if start:
-                            if msg2.permanentOrder is not None:    
-                                if not firstmesg2:
-                                    gsdPermIdSeq2.append (msg2.identifier) # next seq perm msg
-                                else:
-                                    gsdPermIdSeq2 = [msg2.identifier] # first seq perm message 
-                                    gsdPermSeqStart2 = msg2.permanentOrder
-                                    firstmesg2 = False
-                                gsdPermSeqEnd2 = msg2.permanentOrder
-                                if gsdPermSeqEnd2 == gsdPermSeqEnd:
-                                    # print ('equal:',gsdPermIdSeq2)
-                                    break
-                            else:
-                                if gsdPermSeqEnd2 < gsdPermSeqEnd:
-                                    gsdPermSeqEnd = gsdPermSeqEnd2
-                                    gsdPermIdSeq = gsdPermIdSeq2
-                                    print ('less:',gsdPermIdSeq2)
-                                    break
-                                else:
-                                    break
-    return gsdPermIdSeq, gsdPermSeqEnd
+            blocks.append([k])
 
-def adaptPermCF (normal_traces, gsdPermSeqStart, gsdPermIdSeq, gsdPermSeqEnd, current_level):
-    for tr in normal_traces:
-                    starting = False
-                    for msgperm in tr:
-                        
-                        if msgperm.permanentOrder == gsdPermSeqStart:
-                            starting = True
-                            # # msgperm.combinedFragment = 'GSD'+str (gsdPermIdSeq)
-                            # fragment = {
-                            #     "type": "strict",
-                            #     "pattern": gsdPermIdSeq
-                            # }
-                            
-                            fragment = Node(
-                                "strict",
-                                operands=[
-                                    Node("message", value=x)
-                                    for x in gsdPermIdSeq
-                                ]
-                               
-                            )
+    trace0 = normal_traces[0]
+    for block in blocks:
+        fragment = Node(
+            "strict",
+            operands=[
+                Node("message", value=trace0[positions[0][k]].identifier)
+                for k in block
+            ]
+        )
+        cf = FragmentRef("GSD", fragmentRegistry.get_id(fragment))
+        block_id = next(_block_ids)
 
-                            cfid = fragmentRegistry.get_id(fragment)
+        for trace, pos in zip(normal_traces, positions):
+            for k in block:
+                msg = trace[pos[k]]
+                msg.combinedFragment = cf
+                msg.permanentBlock = block_id
+                msg.operand = msg.identifier
 
-                            msgperm.combinedFragment = FragmentRef(
-                                "GSD",
-                                cfid
-                            )
-                            # msgperm.combinedFragment = {
-                            #     "type": "strict",
-                            #     "pattern": gsdPermIdSeq
-                            # }
-                            msgperm.operand = msgperm.identifier
-                        else:
-                            if starting:
-                                if msgperm.permanentOrder is not None:
-                                    if msgperm.permanentOrder <= gsdPermSeqEnd:
-                                        # msgperm.combinedFragment = 'GSD'+str (gsdPermIdSeq)
-                                        # fragment = {
-                                        #     "type": "strict",
-                                        #     "pattern": gsdPermIdSeq
-                                        # }
-                                        fragment = Node(
-                                            "strict",
-                                            operands=[
-                                                Node("message", value=x)
-                                                for x in gsdPermIdSeq
-                                            ]
-                                        )
-
-                                        cfid = fragmentRegistry.get_id(fragment)
-
-                                        msgperm.combinedFragment = FragmentRef(
-                                            "GSD",
-                                            cfid
-                                        )
-                                        # msgperm.combinedFragment = {
-                                        #     "type": "strict",
-                                        #     "pattern": gsdPermIdSeq
-                                        # }
-                                        msgperm.operand = msgperm.identifier
-                                    else:
-                                        break
-                                else:
-                                    break
 
 def detect_permanents(normal_traces):
     candidates = find_candidate_permanents(normal_traces)
@@ -330,7 +216,9 @@ def split_with_labels(trace):
                 # trace[j].permanentOrder == trace[j - 1].permanentOrder + 1 and 
                 # trace[j].combinedFragment == trace[j - 1].combinedFragment
                 trace[j].order == trace[j - 1].order + 1 and 
-                trace[j].combinedFragment == trace[j - 1].combinedFragment
+                trace[j].combinedFragment == trace[j - 1].combinedFragment and
+                getattr(trace[j], 'permanentBlock', None)
+                == getattr(trace[j - 1], 'permanentBlock', None)
             ):
                 block.append(trace[j])
                 j += 1
@@ -359,52 +247,31 @@ def split_with_labels(trace):
     return segments
 
 def align_trace(trace, backbone_len):
-    segments = split_with_labels(trace)
-
-    aligned = []
-    seg_idx = 0
-    isprevPerm = False
-    isprevFrag = False
-    # for seg in segments:
-    #     print (seg[0])        
-
-    for _ in range(backbone_len+2):
-        
-        # fragment before permanent
-        if seg_idx < len(segments) and segments[seg_idx][0] == 'F':
-            aligned.append(segments[seg_idx][1])
-            seg_idx += 1
-            isprevPerm =False
-            isprevFrag = True
+    """
+    Slots F0, P1, F1, P2, ..., Pm, Fm: each permanent block Pi, with the
+    (possibly empty) run of non-permanent messages Fi between blocks.
+    Traces with the same permanent blocks get the same number of slots.
+    backbone_len is unused (kept for the callers' signature).
+    """
+    aligned = [[]]
+    for label, block in split_with_labels(trace):
+        if label == 'F':
+            aligned[-1] = block
         else:
-            if not isprevFrag:
-                aligned.append([])
-                isprevFrag = True
-
-        # permanent block
-        if seg_idx < len(segments) and str(segments[seg_idx][0]).startswith ('P'):
-            # print(',,,,,,,,,,, perm    :',str(segments[seg_idx][0]))
-            aligned.append(segments[seg_idx][1])
-            isprevPerm = True
-            isprevFrag = False
-            seg_idx += 1
-        else:
-            if isprevPerm:
-                aligned.append([])
-                isprevPerm =False
-
-    # tail fragment
-    if seg_idx < len(segments) and segments[seg_idx][0] == 'F':
-        aligned.append(segments[seg_idx][1])
-    else:
-        aligned.append([])
-
+            aligned.append(block)
+            aligned.append([])
     return aligned
+
 
 def build_groups(traces, backbone_len):
     aligned_traces = [align_trace(tr, backbone_len) for tr in traces]
-    
+
     num_slots = len(aligned_traces[0])
+    if any(len(a) != num_slots for a in aligned_traces):
+        raise ValueError(
+            "traces have different permanent blocks: "
+            f"{sorted({len(a) for a in aligned_traces})} slots"
+        )
 
     groups = []
     for i in range(num_slots):
@@ -454,7 +321,7 @@ def detectPerm(traces, globalordids,current_level, global_order=0, depth=0,group
     # CASE A — No permanents
     # -----------------------------------
     if not ordered_ids:
-        return ordered_ids
+        return ordered_ids, globalordids
     else:
         globalordids.append(ordered_ids)
 
@@ -658,33 +525,38 @@ def handle_non_permanent_level(traces, current_level, global_order, lenth, depth
         current_level +=1
         return build_sd(combined_traces,current_level, global_order,depth,group)
     
-    merged = merge_final_traces(combined_traces)
-
-    root = Node(
-        "strict",
-        operands=[cm.node for cm in merged]
-        
-    )
-    for cm in merged:
-        print("--------------------------------")
-        print("identifier :", cm.identifier)
-        print("node       :", cm.node)
-        print("node       :", cm.combinedFragment)
-        print("operator   :", cm.node.operator)
-
-        if cm.node.is_strict:
-            print("operands :", cm.node.operands)
-    # root = Node(
-    #     "strict",
-    #     operands=[
-    #         cm.node
-    #         for cm in combined_traces[0]
-    #     ]
-    # )
+    root = assemble_final_structure(traces, current_level)
 
     fragmentRegistry.set_root(root)
 
     return root
+
+def assemble_final_structure(traces, current_level):
+    """
+    Final SD of the last abstraction level, slot by slot: the traces are
+    aligned into slots F0, P1, F1, ..., Pm, Fm around the permanent blocks
+    (present in every trace, same order); each permanent block contributes
+    its messages and each variable slot the alt/opt structure of its
+    segments. Values are identifiers of `traces`, as the Resolver expects.
+
+    This replaces the position-by-position merge (merge_final_traces),
+    which mis-ordered and duplicated fragments when several optional
+    fragments were absent from a trace.
+    """
+
+    parts = []
+    for group in build_groups(traces, 0):
+        operands = [[m.identifier for m in seg] for seg in group]
+        if is_permanent_block(group):
+            parts.extend(Node("message", value=i) for i in operands[0])
+        elif any(operands):
+            parts.append(refine_alt_structure(operands, current_level))
+
+    root = normalize_node(Node("strict", operands=parts))
+    if root is None or root.operator != "strict":
+        root = Node("strict", operands=[] if root is None else [root])
+    return root
+
 
 def build_sd_from_combined_trace(trace, current_level):
     root = Node('strict')

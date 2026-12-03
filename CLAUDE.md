@@ -24,12 +24,23 @@ Pure Python 3 standard library: no requirements file, no build step, no linter c
 | Algorithm 2, loop detection (repeated contiguous subsequence, propagated across similar fragments) | `detection/loop.py` |
 | Algorithm 3, alt/opt detection (remove duplicate operands, filter optional prefix/suffix subsequences, factor left/right stems recursively) | `detection/alternatives.py:refine_alt_structure` |
 | Hierarchical abstraction (collapse each level's fragments into combined-traces, then repeat) | `reconstruction/abstract.py:lift_to_combined_traces`, recursion in `build_sd` |
-| Algorithm 4, trace merging (position by position; the *persistence rule* picks the fragment that does not reappear at the next position) | `reconstruction/merge.py:merge_final_traces` |
+| Algorithm 4, trace merging | replaced by `detection/permanent.py:assemble_final_structure` (slot by slot: permanent blocks as-is, alt/opt factoring of each gap). `reconstruction/merge.py` is no longer used: it duplicated and misordered elements when several optional parts were absent |
 | Algorithm 5, model extraction (expand fragments top-down through the levels) | `render/resolver.py:Resolver.expand` |
 | Table 11, SD → FSM | `export/fsm.py` |
 
 Where the code differs from the paper (check before "fixing" either one):
 - **Loop body length:** `detection/loop.py:find_minimal_repeat` uses the paper's τ = 4 (`count >= 4`) but also caps loop bodies at `max_window=6` messages, which the paper does not mention.
+- **Loops over a choice** (not in the paper, which only finds fixed repeated bodies): `detection/loop.py:find_alt_loops` runs first. A set S of 2 or more messages becomes `loop(alt(S))` when:
+  - S is strongly connected in the graph of consecutive pairs;
+  - at least `MIN_ALT_LOOP_DENSITY` (0.8) of the S×S pairs are observed, self pairs included;
+  - some trace has a run of 4 or more messages from S;
+  - every message of S opens some run and closes some run. This rejects `loop(a b)` and `loop(a loop(b))`.
+
+  Two refinements:
+  - Messages that always occur together (x always followed by y, y always preceded by x) are first merged into one unit (`chain_units`), so `loop(alt(a, b c))` is found.
+  - A set that fails these tests may have its least connected member dropped once (`loop_cores`, `MAX_DROPPED` = 1), for a call reused just before or after the loop. Dropping more members finds false loops in loop-free alternatives: category i precision went from 96.6% to 91.6%.
+- **Loop propagation and nesting:** once a pattern is accepted, every run of it (even 1 iteration) that sits in the context of a detected run (same message just before or after, `mark_runs_in_context`) is marked in every trace of the group. Short runs elsewhere are the call reused in another place. Candidates are taken shortest first; one sharing a message with an accepted pattern is dropped, so in `loop(a loop(b))` the inner loop is found first and the outer one at the next level.
+- **Mandatory repetitions** (not in the paper): if every trace has one run of the pattern and at least `MIN_SUPPORT` (0.25) of them show the minimum count m ≥ 2, the first m−1 repetitions stay plain messages: `x x loop*(x)` → `x loop(x)`, not `loop(x)` (`detection/loop.py:mark_loop_with_minimum`).
 - **Fixed repetitions are not loops** (not in the paper): in `detection/loop.py:process_loops`, a candidate pattern that occurs as exactly one run in every trace of the segment group, with run counts differing by at most `MAX_COUNT_SPREAD` (1), is left unmarked. Permanent/alt/opt detection then keeps the exact count (traces13: 6 or 7 calls → 6 calls + `opt(call)` instead of `loop(call)`). Set `MAX_COUNT_SPREAD = -1` to get the paper's behaviour.
 - **Evaluation:** the paper scores the Dot FSM with precision, recall, F1 and state count on the CARE platform. That evaluation is not part of this repo.
 - **Paper example datasets:** the real systems are ATM and CVS. The synthetic traces come from CARE configurations A–H, generated with the Uniform, State-Vector, biased and unbiased strategies. `dataset/program/StateVector_traces_*` and `Uniform_traces` appear to be such sets.
@@ -48,6 +59,8 @@ To check a result against the generator's reference model (exact language equali
 python main.py dataset/traces8
 python -m evaluation.compare dataset/blocs_sd_model8.txt diagram.dot
 ```
+
+In blocs reference models, `Loop` means zero or more iterations, so `parse_blocs` reads it as `opt(loop(...))` (RIMC's `loop` is one or more). The CARE Biased, Unbiased and StateVector traces do skip loops; Uniform traces never do.
 
 Reference models: `dataset/blocs_sd_model{8,10,12,13}.txt` belong to `dataset/traces{8,10,12,13}`, and `dataset/program/blocs_sd_model.txt` to `program/Uniform_traces` and `program/StateVector_*`. `dataset/traces0` is a copy of `program/Uniform_traces`. `evaluation/compare.py:parse_blocs` reads the `BlocList`/`Call`/`Alt`/`Opt`/`Loop` format into a `Node` tree.
 
@@ -70,6 +83,16 @@ python -m unittest tests.test_units.FactoringTests.test_dense_product_generalize
 - `tests/test_datasets.py`: runs every folder in `tests/datasets.json` through the whole pipeline. Each folder runs in its own subprocess (`tests/dataset_check.py`) because of the module-level globals, in a temp directory, in parallel. A dataset fails if the pipeline errors, the FSM rejects an input trace, an abstraction level no longer reproduces the traces, the result differs from the reference model, or the FSM has more states than `max_states`. Lower `max_states` when a change shrinks a model; raising it means accepting a regression.
 - `python tests/dataset_check.py <folder> [reference]` prints that JSON report for a single folder.
 
+## CARE benchmark
+
+The full evaluation sets live outside the repo, in `C:/Users/Public/Documents/AISDRE_care`: one folder per category (`evalaa`, `evalb`, `evalc`, `evald`, `evale`, `evalf`, `evalG`, `evalhh`, `evalii`, `evalj`, `evalkk`; each has a `config.txt` with the generator settings). Each holds programs `_1`…`_100`, each with `blocs_sd_model.txt` and 7 trace folders (Biased, Unbiased, Uniform, StateVector prandom 0/0.2/0.5/1).
+
+```
+python -m evaluation.benchmark C:/Users/Public/Documents/AISDRE_care/evalc [--programs N] [--strategies a,b] [--out results.jsonl]
+```
+
+Each run gets its own process. It reports: the model accepts its own traces, the reference accepts them, language equality, precision and recall (500 seeded random walks each way), F1 and state counts, per strategy. A category takes about 1.5 minutes.
+
 ## Trace input format
 
 One message per line in `.txt` files: `C<class>[O<obj>]:C<class>[O<obj>].<method>()`, for example `C0[O1]:C4[O10].M1()`. Parsed by the regex in `main.py:parse_line`. Only `.txt` files in the folder are loaded. The `.trace` files next to them are ignored.
@@ -79,10 +102,10 @@ One message per line in `.txt` files: `C<class>[O<obj>]:C<class>[O<obj>].<method
 1. **Parse** (`main.py`): lines → `core.message.Message` → `core.trace.Trace`.
 2. **Normalize** (`Normalization/normalize.py`): each message becomes a `NormalMessage` with sender/receiver `C+O` strings. Each distinct `(sender, method, receiver)` gets one integer `identifier` across all traces. From here on, the algorithms work on these identifiers. `messageRepository` maps identifier → message so the renderer can recover the labels.
 3. **Iterative abstraction** (`detection/permanent.py:build_sd`, recursive by level):
-   - `detectPerm`: finds *permanent* messages (present in every trace, in a consistent order via LCS), assigns `permanentOrder` and GSD combined-fragment labels, and recurses into the gaps between permanents.
+   - `detectPerm`: finds *permanent* messages (present in every trace, same count, in a consistent order via LCS), matches them as the leftmost subsequence of each trace (`permanentOrder`), and groups them into GSD blocks: consecutive permanents adjacent in every trace. Each block gets a unique `permanentBlock` id, so two equal blocks (the same reused call) that happen to be adjacent in one trace are not merged by `split_with_labels` or `lift_to_combined_traces`. It then recurses into the gaps between permanents.
    - `handle_non_permanent_level`: splits the traces into aligned segment groups between permanents (`build_groups`), runs loop detection (`detection/loop.py:process_loops`), and runs alt/opt detection (`detection/alternatives.py:refine_alt_structure`, then `reconstruction/abstract.py:assign_structure`) only if no loop was found.
    - `reconstruction/abstract.py:lift_to_combined_traces` collapses the detected fragments into `CombinedMessage`s, giving a shorter trace set for the next level. Every level is appended to the module-global `globaltraceslevels`.
-   - The recursion continues while the total trace length shrinks. When it stops shrinking, `reconstruction/merge.py:merge_final_traces` merges the traces into a root `strict` `Node`.
+   - The recursion continues while the total trace length shrinks. When it stops shrinking, `assemble_final_structure` builds the root `strict` `Node` from the aligned slots.
 4. **Resolve** (`render/resolver.py:Resolver`): expands the root, from the top level down through `globaltraceslevels`, back into a tree of concrete messages.
 5. **Simplify** (`detection/alternatives.py:normalize_node`): flattens nested `strict` nodes and removes empty or single-child wrappers.
 6. **Render** (`render/plantuml.py:PlantUMLRenderer`): writes `alt`/`loop`/`opt` blocks and `A -> B : M` lines to `diagram.puml`. `render/printer.py:ASTPrinter` (a `NodeVisitor`) prints the debug tree.
