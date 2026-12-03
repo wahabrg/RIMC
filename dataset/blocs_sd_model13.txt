@@ -1,0 +1,91 @@
+C0[O1]
+C0[O2]
+C1[O3]
+C1[O4]
+C2[O5]
+C2[O6]
+C3[O7]
+C3[O8]
+C4[O9]
+C4[O10]
+
+BlocList id=1
+	Call id=2 call=C0[O1]:C4[O9].M9()
+	Closing Call id=2
+	Call id=3 ref=2 call=C0[O1]:C4[O9].M9()
+	Closing Call id=3 ref=2
+	Call id=4 ref=3 call=C0[O1]:C4[O9].M9()
+	Closing Call id=4 ref=3
+	Call id=5 ref=3 call=C0[O1]:C4[O9].M9()
+	Closing Call id=5 ref=3
+	Call id=6 ref=4 call=C0[O1]:C4[O9].M9()
+	Closing Call id=6 ref=4
+	Call id=7 call=C0[O1]:C4[O9].M9()
+	Closing Call id=7
+	Opt id=8 p=0.17219879092026436
+		Alt id=9
+		Cond 1 p=0.46891261504905807:
+			Call id=10 ref=2 call=C0[O1]:C4[O9].M9()
+			Closing Call id=10 ref=2
+		Else p=0.531087384950942:
+			Call id=11 ref=5 call=C0[O1]:C4[O9].M9()
+			Closing Call id=11 ref=5
+		End Alt
+	End Opt
+	Call id=12 call=C0[O1]:C0[O2].M0()
+		BlocList id=13
+			Call id=14 call=C0[O2]:C4[O10].M6()
+			Closing Call id=14
+			Call id=15 ref=14 call=C0[O2]:C4[O10].M6()
+			Closing Call id=15 ref=14
+			Call id=16 ref=14 call=C0[O2]:C4[O10].M6()
+			Closing Call id=16 ref=14
+			BlocList id=17
+				Call id=18 call=C0[O2]:C4[O9].M3()
+				Closing Call id=18
+				Call id=19 call=C0[O2]:C1[O4].M3()
+				Closing Call id=19
+				Call id=20 call=C0[O2]:C3[O8].M6()
+				Closing Call id=20
+				Call id=21 call=C0[O2]:C3[O7].M8()
+				Closing Call id=21
+				Call id=22 call=C0[O2]:C0[O1].M0()
+				Closing Call id=22
+				Call id=23 call=C0[O2]:C0[O1].M5()
+				Closing Call id=23
+				Call id=24 call=C0[O2]:C3[O7].M4()
+				Closing Call id=24
+				Call id=25 call=C0[O2]:C1[O4].M7()
+				Closing Call id=25
+				Call id=26 call=C0[O2]:C1[O4].M5()
+				Closing Call id=26
+				Call id=27 call=C0[O2]:C4[O10].M7()
+				Closing Call id=27
+			End BlocList
+			Call id=28 call=C0[O2]:C0[O1].M4()
+			Closing Call id=28
+			Alt id=29
+			Cond 1 p=0.5177812595072616:
+				Call id=30 call=C0[O2]:C0[O2].M9()
+				Closing Call id=30
+			Else p=0.48221874049273844:
+				Call id=31 call=C0[O2]:C3[O8].M0()
+				Closing Call id=31
+			End Alt
+			Call id=32 ref=15 call=C0[O2]:C4[O10].M6()
+			Closing Call id=32 ref=15
+			Call id=33 call=C0[O2]:C0[O1].M2()
+			Closing Call id=33
+			Call id=34 call=C0[O2]:C4[O10].M2()
+				Call id=35 call=C4[O10]:C3[O8].M8()
+				Closing Call id=35
+			Closing Call id=34
+			Call id=36 call=C0[O2]:C4[O10].M3()
+				Call id=37 call=C4[O10]:C2[O6].M1()
+				Closing Call id=37
+			Closing Call id=36
+		End BlocList
+	Closing Call id=12
+	Call id=38 ref=7 call=C0[O1]:C4[O9].M9()
+	Closing Call id=38 ref=7
+End BlocList

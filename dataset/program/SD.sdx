@@ -1,0 +1,31 @@
+#![SD MainSD]
+C0O1:Object
+C0O2:Object
+C1O3:Object
+C2O5:Object
+C2O6:Object
+C4O10:Object
+C1O4:Object
+C3O8:Object
+
+[c:SDA1+14+6+7.8.9+10.11+12.13 alt]
+C0O1:C3O8.M2
+--[else]
+C0O1:C1O3.M9
+C1O3:C4O10.M5
+--[else]
+C0O1:C4O10.M1
+C4O10:C1O4.M3
+--[else]
+C0O1:C2O5.M9
+--[else]
+C0O1:C0O1.M9
+--[else]
+C0O1:C0O2.M7
+C0O2:C2O5.M0
+C2O5:C2O5.M4
+[/c]
+C0O1:C2O6.M7
+C2O6:C0O1.M1
+C0O1:C2O6.M6
+C2O6:C2O5.M7
