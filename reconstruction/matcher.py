@@ -10,95 +10,66 @@ class MatchResult:
         self.end = end
 
 
-def match_node(trace, node, start=0):
+def match_ends(ids, node, start=0):
+    """
+    All positions at which a match of node, starting at start in the
+    identifier list ids, can end. Every alternative is explored (no greedy
+    choice), so alt(28, strict(28, 30, 31)) on [28, 30, 31] yields {1, 3}.
+    A loop needs at least one iteration.
+    """
 
     if node is None:
-        return MatchResult(True, start)
-
-    if start > len(trace):
-        return MatchResult(False, start)
-
-    # ----------------------------
-    # MESSAGE
-    # ----------------------------
+        return {start}
 
     if node.is_message:
-
-        if start >= len(trace):
-            return MatchResult(False, start)
-
-        if trace[start].identifier != node.value:
-            return MatchResult(False, start)
-
-        return MatchResult(True, start + 1)
-
-    # ----------------------------
-    # STRICT
-    # ----------------------------
+        if start < len(ids) and ids[start] == node.value:
+            return {start + 1}
+        return set()
 
     if node.is_strict:
-
-        pos = start
-
+        ends = {start}
         for child in node.operands:
-
-            r = match_node(trace, child, pos)
-
-            if not r.ok:
-                return MatchResult(False, start)
-
-            pos = r.end
-
-        return MatchResult(True, pos)
-
-    # ----------------------------
-    # ALT
-    # ----------------------------
+            ends = {e for p in ends for e in match_ends(ids, child, p)}
+            if not ends:
+                break
+        return ends
 
     if node.is_alt:
-
+        ends = set()
         for operand in node.operands:
-
-            r = match_node(trace, operand, start)
-
-            if r.ok:
-                return r
-
-        return MatchResult(False, start)
-
-    # ----------------------------
-    # OPT
-    # ----------------------------
+            ends |= match_ends(ids, operand, start)
+        return ends
 
     if node.is_opt:
-
-        r = match_node(trace, node.operand, start)
-
-        if r.ok:
-            return r
-
-        return MatchResult(True, start)
-
-    # ----------------------------
-    # LOOP
-    # ----------------------------
+        return {start} | match_ends(ids, node.operand, start)
 
     if node.is_loop:
-
-        pos = start
-
-        while True:
-
-            r = match_node(trace, node.operand, pos)
-
-            if not r.ok:
-                break
-
-            if r.end == pos:
-                break
-
-            pos = r.end
-
-        return MatchResult(True, pos)
+        seen = set()
+        frontier = {start}
+        while frontier:
+            nxt = {
+                e for p in frontier
+                for e in match_ends(ids, node.operand, p)
+            } - seen
+            seen |= nxt
+            frontier = nxt
+        return seen
 
     raise ValueError(node.operator)
+
+
+def accepts(node, ids):
+    """True if node matches the whole identifier sequence ids."""
+    return len(ids) in match_ends(list(ids), node, 0)
+
+
+def match_node(trace, node, start=0):
+    """Longest match of node in trace (messages with .identifier) at start."""
+
+    ids = [m.identifier for m in trace]
+    ends = match_ends(ids, node, start)
+
+    if not ends:
+        return MatchResult(False, start)
+
+    return MatchResult(True, max(ends))

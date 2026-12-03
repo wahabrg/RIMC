@@ -31,7 +31,6 @@ Pure Python 3 standard library: no requirements file, no build step, no linter c
 Where the code differs from the paper (check before "fixing" either one):
 - **Loop body length:** `detection/loop.py:find_minimal_repeat` uses the paper's τ = 4 (`count >= 4`) but also caps loop bodies at `max_window=6` messages, which the paper does not mention.
 - **Fixed repetitions are not loops** (not in the paper): in `detection/loop.py:process_loops`, a candidate pattern that occurs as exactly one run in every trace of the segment group, with run counts differing by at most `MAX_COUNT_SPREAD` (1), is left unmarked. Permanent/alt/opt detection then keeps the exact count (traces13: 6 or 7 calls → 6 calls + `opt(call)` instead of `loop(call)`). Set `MAX_COUNT_SPREAD = -1` to get the paper's behaviour.
-- **Known-bad datasets:** on `traces6`, `traces14f` and `traces00` the recovered FSM rejects most of its own input traces (0, 2 and 0 of 100). This happened before the fixed-repetition rule too, and the cause is not yet investigated.
 - **Evaluation:** the paper scores the Dot FSM with precision, recall, F1 and state count on the CARE platform. That evaluation is not part of this repo.
 - **Paper example datasets:** the real systems are ATM and CVS. The synthetic traces come from CARE configurations A–H, generated with the Uniform, State-Vector, biased and unbiased strategies. `dataset/program/StateVector_traces_*` and `Uniform_traces` appear to be such sets.
 
@@ -81,6 +80,9 @@ One message per line in `.txt` files: `C<class>[O<obj>]:C<class>[O<obj>].<method
 
 - `core/model.py:Node`: the single AST type. `operator` is one of `message|strict|loop|opt|alt`. `value` holds the message identifier for leaves. Equality is structural.
 - `core/fragment.py:fragmentRegistry`: a global singleton that interns structurally equal `Node`s (via `make_key`) to integer fragment ids. `CombinedMessage.identifier` comes from it, so a collapsed fragment behaves like a single "message" at the next level.
+- **Identifiers are level-relative.** A `message` node's `value` at level L is an identifier from level L−1. At level 0 that is the normal-message id; above it, it is a `fragmentRegistry` id. The two id spaces overlap as integers. `Resolver.expand_message` looks the value up in level L−1, so a node must never carry a value from another level (see `reconstruction/abstract.py:extract_fragment`).
+- **Matching explores every option.** `reconstruction/matcher.py:match_ends` returns every possible end position without greedy choice. `match_node` takes the longest one, so `assign_structure` marks the whole segment. `accepts(node, ids)` checks a full-sequence match.
+- **`refine_alt_structure` is checked after it runs.** The stem-factoring heuristic (`_refine_alt_structure_heuristic`) may generalize, but it must accept every observed operand; otherwise `exact_alt_structure` is used (logged as `alt heuristic dropped operands`). The heuristic itself still has known faults: the right-stem path, opt prefix vs suffix placement, and a single operand plus an empty one not becoming `opt`.
 - Message objects (`NormalMessage`, `CombinedMessage`) are annotated in place during detection (`permanentOrder`, `combinedFragment`, `operand`), so detection passes mutate their input traces.
 - State lives in module-level globals (`fragmentRegistry`, `messageRepository`, `globaltraceslevels`). One process handles one run; nothing resets them.
 

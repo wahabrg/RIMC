@@ -2,6 +2,7 @@
 import copy
 
 from core.model import Node
+from reconstruction.matcher import accepts
 
 def remove_recurring_operands(operands):
 
@@ -1013,6 +1014,54 @@ def recurse_stem(operands, current_level, all_operands):
     return normalize_node(result)
 
 def refine_alt_structure(operands, current_level):
+    """
+    Build an alt/opt structure for the operands (identifier lists, one per
+    trace) of a segment group.
+
+    The stem-factoring heuristic below may generalize (accept combinations
+    not observed), but it must accept every observed operand. When it does
+    not, fall back to the exact structure: alt of the distinct operands,
+    wrapped in opt if some trace has an empty segment.
+    """
+
+    structure = _refine_alt_structure_heuristic(
+        copy.deepcopy(operands), current_level
+    )
+
+    if all(accepts(structure, op) for op in operands):
+        return structure
+
+    print('alt heuristic dropped operands, using exact alt:', structure)
+    return exact_alt_structure(operands, current_level)
+
+
+def exact_alt_structure(operands, current_level):
+
+    distinct = remove_recurring_operands(
+        [list(op) for op in operands if op]
+    )
+
+    if not distinct:
+        return None
+
+    if len(distinct) == 1:
+        result = operand_to_strict(distinct[0], current_level)
+    else:
+        result = Node(
+            "alt",
+            operands=[
+                operand_to_strict(op, current_level)
+                for op in distinct
+            ]
+        )
+
+    if any(not op for op in operands):
+        result = Node("opt", operands=[result])
+
+    return normalize_node(result)
+
+
+def _refine_alt_structure_heuristic(operands, current_level):
     
     has_orgEmpty = any(len(op) == 0 for op in operands)
 

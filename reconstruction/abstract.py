@@ -54,6 +54,13 @@ from reconstruction.matcher import match_node
 
 def extract_fragment(msg):
 
+    # Combined message not abstracted at this level: refer to it by its
+    # identifier in the level below. Reusing msg.node would put a lower-level
+    # value in this level's node, and the Resolver would look that value up
+    # as an identifier of the level below, where it can name another fragment.
+    if isinstance(msg, CombinedMessage) and msg.combinedFragment is None:
+        return Node("message", value=msg.identifier)
+
     # already abstracted
     if isinstance(msg, CombinedMessage):
         return msg.node
