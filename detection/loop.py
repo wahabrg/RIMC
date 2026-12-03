@@ -363,26 +363,30 @@ def runs_within(tokens, symbols):
     return runs
 
 
-# Members loop_cores may drop from a set that fails find_alt_loops' tests.
-MAX_DROPPED = 1
+# A set that fails find_alt_loops' tests may lose its least connected
+# member, repeatedly. After one drop the usual tests apply; a set left after
+# two or more drops must have at least PEELED_SIZE units and every pair
+# observed (PEELED_DENSITY). Looser settings find false loops in loop-free
+# alternatives (category i precision 96.6% -> 91.6% with the usual tests,
+# 95.0% with size 3).
+PEELED_SIZE = 5
+PEELED_DENSITY = 1.0
 
 
 def loop_cores(edges, accept):
     """
-    Strongly connected sets (size >= 2) that accept(set) approves. A
-    rejected set may have its least connected member dropped once
-    (typically a reused call that links a loop to its surroundings); what
-    remains is searched again. Dropping more finds "loops" in loop-free
-    alternatives.
+    Strongly connected sets (size >= 2) that accept(set, dropped)
+    approves. A rejected set has its least connected member dropped
+    (typically a reused call that links a loop to its surroundings) and
+    what remains is searched again; accept is told how many members were
+    dropped on the way, so it can ask more of a heavily peeled set.
     """
     out = []
     pending = [(c, 0) for c in strongly_connected_sets(edges) if len(c) >= 2]
     while pending:
         comp, dropped = pending.pop()
-        if accept(comp):
+        if accept(comp, dropped):
             out.append(comp)
-            continue
-        if dropped >= MAX_DROPPED:
             continue
         inner = {(a, b) for a, b in edges if a in comp and b in comp}
         degree = Counter()
@@ -396,6 +400,22 @@ def loop_cores(edges, accept):
     return out
 
 
+def explained_ends(comp, runs, seen):
+    """
+    True when every unit of comp missing from seen (the units that open,
+    or close, some run) is too rare for its absence to mean anything: it
+    would be expected at fewer than one of the run ends, and its share of
+    the run tokens is under half the average share of a unit of comp.
+    """
+    counts = Counter(token[0] for run in runs for token in run)
+    total = sum(counts.values())
+    for unit in comp - seen:
+        share = counts[unit] / total
+        if share * len(runs) >= 1 or share >= 0.5 / len(comp):
+            return False
+    return True
+
+
 def find_alt_loops(segment_group):
     """
     Sets S (|S| >= 2) of units (messages, or messages that always occur
@@ -403,8 +423,9 @@ def find_alt_loops(segment_group):
     strongly connected in the graph of consecutive pairs, with at least
     MIN_ALT_LOOP_DENSITY of the S x S pairs observed, a run of at least
     4 units from S in some trace, and every unit of S seen both starting
-    and ending a run. Such runs are loop(alt(S)), which no fixed repeated
-    body describes. See loop_cores for sets that only nearly qualify.
+    and ending a run (or too rare for that to show, see explained_ends).
+    Such runs are loop(alt(S)), which no fixed repeated body describes.
+    See loop_cores for sets that only nearly qualify.
     """
     sequences = [[msg.identifier for msg in seg] for seg in segment_group]
     units = chain_units(sequences)
@@ -414,9 +435,14 @@ def find_alt_loops(segment_group):
         for a, b in zip(tokens, tokens[1:])
     }
 
-    def accept(comp):
+    def accept(comp, dropped=0):
+        density = MIN_ALT_LOOP_DENSITY
+        if dropped > 1:
+            if len(comp) < PEELED_SIZE:
+                return False
+            density = PEELED_DENSITY
         pairs = sum((a, b) in edges for a in comp for b in comp)
-        if pairs < MIN_ALT_LOOP_DENSITY * len(comp) ** 2:
+        if pairs < density * len(comp) ** 2:
             return False
         runs = [run for tokens in token_lists
                 for run in runs_within(tokens, comp)]
@@ -424,8 +450,8 @@ def find_alt_loops(segment_group):
             return False
         # any unit of S can open and close a run (loop(a loop(b)) has all
         # pairs too, but its runs always start with a)
-        return ({run[0][0] for run in runs} == comp
-                and {run[-1][0] for run in runs} == comp)
+        return (explained_ends(comp, runs, {run[0][0] for run in runs})
+                and explained_ends(comp, runs, {run[-1][0] for run in runs}))
 
     return loop_cores(edges, accept)
 

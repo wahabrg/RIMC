@@ -294,6 +294,33 @@ class LoopTests(unittest.TestCase):
         for seg, mk in zip(group, self.looped(group)):
             self.assertEqual(mk, [False] + [True] * (len(seg) - 1))
 
+    def test_rare_unit_need_not_open_a_run(self):
+        # 7 belongs to the loop but is too rare to be seen opening a run
+        base = [1, 2, 3, 1, 3, 2, 2, 1, 1, 3, 3, 2] * 4
+        group = [self.seg([0] + base[:20] + [7, 7, 1] + base[20:] + [6]),
+                 self.seg([0, 3] + base[10:] + [2, 7, 3, 7, 2] + base[:10]
+                          + [3, 6]),
+                 self.seg([0, 2] + base + [1, 6])]
+        self.assertEqual(find_alt_loops(group), [{(1,), (2,), (3,), (7,)}])
+
+    @staticmethod
+    def all_pairs(units):
+        return [x for a in units for b in units for x in (a, b)]
+
+    def test_loop_core_behind_two_reused_calls(self):
+        # 8 and 9 are reused around loop(alt(1..5)) and tie them together
+        pairs = self.all_pairs([1, 2, 3, 4, 5])
+        group = [self.seg([0, 8, 9, 8, 9] + pairs[k:] + pairs[:k] + [9, 8, 6])
+                 for k in range(0, 50, 12)]
+        self.assertEqual(find_alt_loops(group),
+                         [{(1,), (2,), (3,), (4,), (5,)}])
+
+    def test_small_core_after_two_drops_is_not_a_loop(self):
+        pairs = self.all_pairs([1, 2, 3, 4])
+        group = [self.seg([0, 8, 9, 8, 9] + pairs[k:] + pairs[:k] + [9, 8, 6])
+                 for k in range(0, 32, 8)]
+        self.assertEqual(find_alt_loops(group), [])
+
     def test_nested_loop_is_not_loop_over_alt(self):
         # loop(8 loop(9)): every pair occurs, but runs always start with 8
         group = [self.seg([8, 9, 9, 8, 8, 9]), self.seg([8, 8, 9, 8])]
