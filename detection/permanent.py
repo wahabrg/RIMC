@@ -132,7 +132,12 @@ def assign_permanent_CF(normal_traces, current_level):
                 print ('last perm sequence: ',gsdPermIdSeq)
                 # print (gsdPermSeqStart)
                 
-                compareCFgroup (normal_traces, gsdPermSeqStart, gsdPermSeqEnd, gsdPermIdSeq)              
+                # The block may have to be shortened to fit the other traces;
+                # the permanents after it then start a new block (as for a
+                # block followed by a non-permanent message above).
+                gsdPermSeqEndprev = gsdPermSeqEnd
+                gsdPermIdSeq, gsdPermSeqEnd = compareCFgroup (normal_traces, gsdPermSeqStart, gsdPermSeqEnd, gsdPermIdSeq)              
+                indx = indx -(gsdPermSeqEndprev - gsdPermSeqEnd)
                 adaptPermCF (normal_traces, gsdPermSeqStart, gsdPermIdSeq, gsdPermSeqEnd, current_level)
                 
                 gsdPermSeqStart = 0

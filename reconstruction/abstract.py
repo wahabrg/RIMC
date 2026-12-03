@@ -50,7 +50,7 @@ from core.fragment import fragmentRegistry
 #     #     }
 
 from core.model import Node
-from reconstruction.matcher import match_node
+from reconstruction.matcher import match_node, split_strict
 
 def extract_fragment(msg):
 
@@ -233,28 +233,27 @@ def assign_strict(segment_group, node, cfid):
 
     for trace in segment_group:
 
-        pos = 0
-
-        for operand_no, operand in enumerate(node.operands, start=1):
-
-            match = find_node(trace, operand, pos)
-
-            if match is None:
-
-                if operand.is_opt:
-                    continue
-
+        # Cut the trace into operand spans jointly: matching operands one at
+        # a time lets an early operand take messages a later one needs
+        # (strict(opt(alt(1, 2)), alt(strict(2, 3), 6)) on [2, 3]).
+        ids = [m.identifier for m in trace]
+        spans = None
+        for begin in range(len(ids)):
+            spans = split_strict(ids, node, begin)
+            if spans is not None and spans[-1][1] > begin:
                 break
+            spans = None
 
-            start, end = match
+        if spans is None:
+            continue
+
+        for operand_no, (start, end) in enumerate(spans, start=1):
 
             for i in range(start, end):
 
                 if trace[i].permanentOrder is None:
                     trace[i].combinedFragment = cf
                     trace[i].operand = operand_no
-
-            pos = end
         
 # def assign_strict(segment_group, node, cfid):
 

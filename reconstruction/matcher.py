@@ -58,6 +58,36 @@ def match_ends(ids, node, start=0):
     raise ValueError(node.operator)
 
 
+def split_strict(ids, node, start=0):
+    """
+    Spans [(s, e), ...] of node's operands for the longest match of the
+    strict node at start, chosen jointly so that every operand matches
+    (an optional operand may get an empty span). None if no match.
+    """
+
+    reach = [{start}]
+    for child in node.operands:
+        reach.append({
+            e for p in reach[-1] for e in match_ends(ids, child, p)
+        })
+        if not reach[-1]:
+            return None
+
+    end = max(reach[-1])
+    spans = []
+    for k in range(len(node.operands) - 1, -1, -1):
+        child = node.operands[k]
+        begin = max(
+            p for p in reach[k]
+            if end in match_ends(ids, child, p)
+        )
+        spans.append((begin, end))
+        end = begin
+
+    spans.reverse()
+    return spans
+
+
 def accepts(node, ids):
     """True if node matches the whole identifier sequence ids."""
     return len(ids) in match_ends(list(ids), node, 0)
