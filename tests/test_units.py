@@ -19,6 +19,7 @@ from detection.alternatives import (                              # noqa: E402
 )
 from detection.loop import (                                      # noqa: E402
     find_alt_loops, find_pattern_loops, is_bounded_repetition,
+    mark_alt_loop,
     process_loops, repeated_patterns, run_lengths, shared_fixed_run,
     smallest_rotation,
     tokenize,
@@ -324,6 +325,33 @@ class LoopTests(unittest.TestCase):
         group = [self.seg([0, 8, 9, 8, 9] + pairs[k:] + pairs[:k] + [9, 8, 6])
                  for k in range(0, 32, 8)]
         self.assertEqual(find_alt_loops(group), [])
+
+    def test_reused_call_after_the_loop(self):
+        # 3 is a choice of loop(alt(1, 2, 3)) and also the call after it,
+        # so nearly every run ends with 3; the loop stops before that 3
+        pairs = self.all_pairs([1, 2, 3])
+        group = [self.seg([0] + pairs[k:] + pairs[:k] + [3, 6])
+                 for k in range(12)]
+        self.assertEqual(find_alt_loops(group), [{(1,), (2,), (3,)}])
+        mark_alt_loop(group, {(1,), (2,), (3,)}, 0)
+        for seg in group:
+            marked = [m.combinedFragment is not None for m in seg]
+            self.assertEqual(marked, [False] + [True] * 18 + [False, False])
+
+    def test_nested_call_after_its_caller(self):
+        # loop(alt(1, 1 7, 2, 3)): 7 only ever follows 1, so 1 7 is a unit
+        body = [1, 7, 2, 1, 3, 1, 1, 7, 3, 2, 2, 1, 7, 1, 7, 3, 3, 1, 2,
+                1, 1, 7, 1, 3, 1, 7]
+        objects = {0: 'F', 1: 'B', 2: 'D', 3: 'E', 6: 'G'}
+        group = [self.seg([0] + body[k:] + body[:k] + [6])
+                 for k in range(len(body)) if body[k] != 7]
+        for seg in group:
+            for m in seg:          # 7 is sent by B, the receiver of 1
+                m.senderObject = 'B' if m.identifier == 7 else 'A'
+                m.receiverObject = 'C' if m.identifier == 7 else \
+                    objects[m.identifier]
+        self.assertEqual(find_alt_loops(group),
+                         [{(1,), (1, 7), (2,), (3,)}])
 
     def test_nested_loop_is_not_loop_over_alt(self):
         # loop(8 loop(9)): every pair occurs, but runs always start with 8

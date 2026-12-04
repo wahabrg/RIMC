@@ -304,11 +304,28 @@ def strongly_connected_sets(edges):
     return out
 
 
-def chain_units(sequences):
+def nested_calls(segment_group):
+    """
+    nested(x, y): y is sent by the receiver of x (a call made while
+    handling x), for messages that carry objects (level 0); else False.
+    """
+    ends = {}
+    for seg in segment_group:
+        for msg in seg:
+            if hasattr(msg, "senderObject"):
+                ends[msg.identifier] = (msg.senderObject, msg.receiverObject)
+    return lambda x, y: (x in ends and y in ends
+                         and ends[x][1] == ends[y][0] != ends[x][0])
+
+
+def chain_units(sequences, nested=None):
     """
     Messages that always occur together, as units: x and y are chained when
     every x is directly followed by y and every y directly preceded by x.
-    Returns {first message: unit tuple} for units longer than one message.
+    With nested (see nested_calls), every y directly preceded by x is
+    enough when y is nested in x: a call made by x's receiver, while x
+    also occurs without it (tokenize then keeps x alone). Returns
+    {first message: unit tuple} for units longer than one message.
     """
     succ, pred = defaultdict(set), defaultdict(set)
     for ids in sequences:
@@ -317,8 +334,12 @@ def chain_units(sequences):
             pred[x].add(ids[k - 1] if k > 0 else None)
 
     def link(x):
-        (y,) = succ[x] if len(succ[x]) == 1 else (None,)
-        if y is not None and y != x and pred[y] == {x}:
+        followers = [y for y in succ[x] if y is not None and y != x
+                     and pred[y] == {x}]
+        if len(followers) != 1:
+            return None
+        y = followers[0]
+        if len(succ[x]) == 1 or (nested is not None and nested(x, y)):
             return y
         return None
 
@@ -338,12 +359,13 @@ def chain_units(sequences):
 
 
 def tokenize(ids, units):
-    """ids as (unit, start, end) tokens, units from chain_units."""
+    """ids as (unit, start, end) tokens, units from chain_units; where a
+    unit is cut short, its longest prefix present is the token."""
     tokens, i = [], 0
     while i < len(ids):
         unit = units.get(ids[i], (ids[i],))
-        if tuple(ids[i:i + len(unit)]) != unit:
-            unit = (ids[i],)
+        while tuple(ids[i:i + len(unit)]) != unit:
+            unit = unit[:-1]          # x without its nested y
         tokens.append((unit, i, i + len(unit)))
         i += len(unit)
     return tokens
@@ -416,6 +438,52 @@ def explained_ends(comp, runs, seen):
     return True
 
 
+MIN_TRIM_RUNS = 10
+
+
+def reused_after(runs):
+    """
+    The unit that closes more than half of the runs (at least
+    MIN_TRIM_RUNS of them), else None: a choice of the loop that is also
+    the call right after it is absorbed into nearly every run, which hides
+    the loop's own ends. Only the closing side: a unit opening nearly every
+    run is the caller in loop(a loop(b)), not a reused call.
+    """
+    counts = Counter(run[-1][0] for run in runs if len(run) >= 2)
+    if sum(counts.values()) >= MIN_TRIM_RUNS:
+        unit, n = counts.most_common(1)[0]
+        if n > sum(counts.values()) / 2:
+            return unit
+    return None
+
+
+def trim_reused(runs, basis=None):
+    """runs without the call reused after the loop (see reused_after,
+    found over basis, default runs) at their end."""
+    trail = reused_after(runs if basis is None else basis)
+    return [run[:-1] if len(run) >= 2 and run[-1][0] == trail else run
+            for run in runs]
+
+
+def ends_explained(comp, runs):
+    """Every unit of comp opens and closes some run (explained_ends), the
+    runs read without a call reused right after the loop (trim_reused),
+    provided that call also occurs inside the runs."""
+    if all(explained_ends(comp, runs, {run[k][0] for run in runs})
+           for k in (0, -1)):
+        return True
+    trail = reused_after(runs)
+    if trail is None:
+        return False
+    trimmed = trim_reused(runs)
+    if trail not in {token[0] for run in trimmed for token in run[1:-1]}:
+        return False          # a call after the loop, not inside it
+    if not any(len(run) >= 4 for run in trimmed):
+        return False          # the long run was the loop plus that call
+    return all(explained_ends(comp, trimmed, {run[k][0] for run in trimmed})
+               for k in (0, -1))
+
+
 def find_alt_loops(segment_group):
     """
     Sets S (|S| >= 2) of units (messages, or messages that always occur
@@ -428,7 +496,7 @@ def find_alt_loops(segment_group):
     See loop_cores for sets that only nearly qualify.
     """
     sequences = [[msg.identifier for msg in seg] for seg in segment_group]
-    units = chain_units(sequences)
+    units = chain_units(sequences, nested_calls(segment_group))
     token_lists = [tokenize(ids, units) for ids in sequences]
     edges = {
         (a[0], b[0]) for tokens in token_lists
@@ -450,13 +518,12 @@ def find_alt_loops(segment_group):
             return False
         # any unit of S can open and close a run (loop(a loop(b)) has all
         # pairs too, but its runs always start with a)
-        return (explained_ends(comp, runs, {run[0][0] for run in runs})
-                and explained_ends(comp, runs, {run[-1][0] for run in runs}))
+        return ends_explained(comp, runs)
 
     return loop_cores(edges, accept)
 
 
-def mark_alt_loop(segment_group, symbols, current_level):
+def mark_alt_loop(segment_group, symbols, current_level, nested=True):
     """Mark the runs over the units in symbols that sit in the context of
     a long run (same message just before or after)."""
     def unit_node(unit):
@@ -471,12 +538,21 @@ def mark_alt_loop(segment_group, symbols, current_level):
     ref = FragmentRef("LOOP", fragmentRegistry.get_id(node))
 
     sequences = [[msg.identifier for msg in seg] for seg in segment_group]
-    units = chain_units(sequences)
-    runs = [
-        [(run[0][1], run[-1][2], len(run))
-         for run in runs_within(tokenize(ids, units), symbols)]
-        for ids in sequences
-    ]
+    units = chain_units(sequences,
+                        nested_calls(segment_group) if nested else None)
+    token_runs = [runs_within(tokenize(ids, units), symbols)
+                  for ids in sequences]
+    every = [run for r in token_runs for run in r]
+    if not all(explained_ends(symbols, every, {run[k][0] for run in every})
+               for k in (0, -1)):
+        # the runs absorb the call reused right after the loop: leave it
+        # out, and alone it is that call after a skipped loop
+        trail = reused_after(every)
+        token_runs = [trim_reused([run for run in r
+                                   if [t[0] for t in run] != [trail]], every)
+                      for r in token_runs]
+    runs = [[(run[0][1], run[-1][2], len(run)) for run in r]
+            for r in token_runs]
     lefts, rights = set(), set()
     for ids, spans in zip(sequences, runs):
         for start, end, length in spans:
@@ -725,8 +801,7 @@ def is_alt_loop(token_lists, edges, symbols):
     return (any(len(run) >= MIN_ITERATIONS for run in runs)
             and not fixed_count([[len(run) for run in r] for r in per_trace])
             and not shared_fixed_run(token_lists, symbols)
-            and explained_ends(symbols, runs, {run[0][0] for run in runs})
-            and explained_ends(symbols, runs, {run[-1][0] for run in runs}))
+            and ends_explained(symbols, runs))
 
 
 def mark_body_loop(segment_group, token_lists, node, runs):
@@ -774,7 +849,7 @@ def find_pattern_loops(segment_group, current_level, used=()):
             continue
         symbols = {u for p in group for u in p}
         if is_alt_loop(token_lists, edges, symbols):
-            mark_alt_loop(segment_group, symbols, current_level)
+            mark_alt_loop(segment_group, symbols, current_level, nested=False)
             taken |= {x for u in symbols for x in u}
             continue
         shapes = []
