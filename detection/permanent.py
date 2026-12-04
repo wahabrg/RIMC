@@ -6,6 +6,7 @@ from itertools import count as _count
 from core.fragment import FragmentRef, fragmentRegistry
 from core.model import Node
 from detection.alternatives import normalize_node, refine_alt_structure
+from detection.blocks import find_recurring_block
 from detection.loop import process_loops
 from reconstruction.abstract import assign_structure, lift_to_combined_traces
 
@@ -349,6 +350,13 @@ def handle_non_permanent_level(traces, current_level, global_order, lenth,
             continue
         if process_loops(segment, current_level):
             detected = True
+
+    if not detected:
+        for seg in groups:
+            if is_permanent_block(seg):
+                continue
+            if find_recurring_block(seg, _block_ids):
+                detected = True
 
     if not detected:
         for seg in groups:

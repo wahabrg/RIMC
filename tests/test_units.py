@@ -593,5 +593,43 @@ class AbstractionTests(unittest.TestCase):
         self.assertEqual((ordered, found), ([], []))
 
 
+class RecurringBlockTests(unittest.TestCase):
+
+    def test_block_reused_with_a_choice_inside(self):
+        from itertools import count
+        from detection.blocks import find_recurring_block
+
+        # 1 2 (3|4) 5 6 7, used twice per trace between unrelated calls
+        segs = [[_Msg(x) for x in tr] for tr in (
+            [9, 1, 2, 3, 5, 6, 7, 8, 1, 2, 4, 5, 6, 7],
+            [1, 2, 4, 5, 6, 7, 9, 1, 2, 3, 5, 6, 7, 8],
+        )]
+        self.assertTrue(find_recurring_block(segs, count()))
+
+        expected = S(m(1), m(2), A(m(3), m(4)), m(5), m(6), m(7))
+        blocks = set()
+        for seg, marked in zip(segs, ([1, 6, 8, 13], [0, 5, 7, 12])):
+            first, last, first2, last2 = marked
+            for i, msg in enumerate(seg):
+                inside = first <= i <= last or first2 <= i <= last2
+                cf = getattr(msg, "combinedFragment", None)
+                self.assertEqual(cf is not None, inside, (seg, i))
+                if inside:
+                    self.assertEqual(
+                        fragmentRegistry.get_structure(cf.id), expected)
+                    blocks.add(msg.permanentBlock)
+        self.assertEqual(len(blocks), 4)    # one id per occurrence
+
+    def test_fixed_repetition_is_not_a_block(self):
+        from itertools import count
+        from detection.blocks import find_recurring_block
+
+        segs = [[_Msg(x) for x in tr] for tr in (
+            [9, 1, 2, 3, 8, 1, 2, 3],
+            [1, 2, 3, 9, 1, 2, 3, 8],
+        )]
+        self.assertFalse(find_recurring_block(segs, count()))
+
+
 if __name__ == "__main__":
     unittest.main()
