@@ -494,14 +494,315 @@ def mark_alt_loop(segment_group, symbols, current_level):
                     seg[k].operand = seg[k].identifier
 
 
+# ---------------------------------------------------------------
+# Loops inferred from repeated patterns
+# ---------------------------------------------------------------
+#
+# A loop whose body is a choice rarely repeats one body 4 times, but its
+# runs contain short exact repeats (a a, b c b c, ...), and different
+# traces repeat different patterns over the same messages. Patterns
+# repeated at least twice are collected, grouped when they share units,
+# and each group is read as one of three shapes:
+#   loop(alt(units))                  the units follow each other freely
+#   loop(strict(alt(column), ...))    one length, one set per position
+#   loop(strict(anchor, alt(tails)))  one anchor, tails of other lengths
+# A call reused next to a loop does not repeat, so it never enters a
+# pattern (find_alt_loops has to peel such calls off).
+
+# A body must repeat this many times in a row to be collected.
+MIN_PATTERN_REPEAT = 2
+# A group needs this many distinct patterns (one is a fixed loop).
+MIN_PATTERNS = 2
+# Same tau as find_minimal_repeat: some run of 4 units (alt) or 4
+# iterations (columns, tails).
+MIN_ITERATIONS = 4
+
+
+def repeated_patterns(units):
+    """Minimal bodies (tuples of units, at most 6, no unit twice) repeated
+    at least MIN_PATTERN_REPEAT times in a row, scanning left to right."""
+    found, i = set(), 0
+    while i < len(units):
+        hit = None
+        for size in range(1, min(6, len(units) - i) + 1):
+            body = units[i:i + size]
+            if len(set(body)) < size:
+                continue
+            count, j = 1, i + size
+            while units[j:j + size] == body:
+                count += 1
+                j += size
+            if count >= MIN_PATTERN_REPEAT:
+                hit = (tuple(body), j)
+                break
+        if hit:
+            found.add(hit[0])
+            i = hit[1]
+        else:
+            i += 1
+    return found
+
+
+def smallest_rotation(pattern):
+    """Smallest rotation: b a seen in another phase is the pattern a b."""
+    return min(pattern[k:] + pattern[:k] for k in range(len(pattern)))
+
+
+def group_patterns(patterns):
+    """Patterns grouped by shared units (connected components)."""
+    parent = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            x = parent[x]
+        return x
+
+    for p in patterns:
+        for u in p[1:]:
+            parent[find(u)] = find(p[0])
+    groups = defaultdict(set)
+    for p in patterns:
+        groups[find(p[0])].add(p)
+    return list(groups.values())
+
+
+def align_columns(patterns):
+    """
+    Same-length patterns, each rotated so that no unit sits at two
+    positions: the set of units at each position, starting at an anchor
+    (a position with one unit). None if impossible, if no position is an
+    anchor, or if every position is (a fixed body).
+    """
+    patterns = sorted(patterns, key=repr)
+    size = len(patterns[0])
+    if size < 2 or any(len(p) != size for p in patterns):
+        return None
+
+    def place(k, columns, owner):
+        if k == len(patterns):
+            return columns
+        p = patterns[k]
+        for r in range(size):
+            rot = p[r:] + p[:r]
+            if all(owner.get(u, j) == j for j, u in enumerate(rot)):
+                own = dict(owner)
+                own.update((u, j) for j, u in enumerate(rot))
+                done = place(k + 1, [c | {u} for c, u in zip(columns, rot)],
+                             own)
+                if done:
+                    return done
+        return None
+
+    columns = place(0, [set() for _ in range(size)], {})
+    if columns is None or all(len(c) == 1 for c in columns):
+        return None
+    anchors = [j for j, c in enumerate(columns) if len(c) == 1]
+    if not anchors:
+        return None
+    return columns[anchors[0]:] + columns[:anchors[0]]
+
+
+def anchor_tails(patterns):
+    """
+    Patterns that, rotated, all start with one anchor unit occurring once
+    in each: (anchor, set of tails) with 2 or more non-empty tails, or None.
+    """
+    shared = set.intersection(*(set(p) for p in patterns))
+    for anchor in sorted(shared, key=repr):
+        if any(p.count(anchor) != 1 for p in patterns):
+            continue
+        tails = {(p[p.index(anchor):] + p[:p.index(anchor)])[1:]
+                 for p in patterns}
+        if len(tails) >= 2 and () not in tails:
+            return anchor, tails
+    return None
+
+
+def unit_node(unit):
+    if len(unit) == 1:
+        return Node("message", value=unit[0])
+    return Node("strict", operands=[Node("message", value=x) for x in unit])
+
+
+def column_body(columns):
+    """(step, loop node) of loop(strict(alt(column), ...))."""
+    size = len(columns)
+
+    def step(units, i):
+        ok = i + size <= len(units) and all(
+            units[i + j] in columns[j] for j in range(size))
+        return size if ok else 0
+
+    node = Node("loop", operands=[Node("strict", operands=[
+        unit_node(next(iter(c))) if len(c) == 1 else
+        Node("alt", operands=[unit_node(u) for u in sorted(c, key=repr)])
+        for c in columns])])
+    return step, node
+
+
+def tail_body(anchor, tails):
+    """(step, loop node) of loop(strict(anchor, alt(tails)))."""
+    ordered = sorted(tails, key=lambda t: (-len(t), repr(t)))
+
+    def step(units, i):
+        if units[i] == anchor:
+            for t in ordered:
+                if tuple(units[i + 1:i + 1 + len(t)]) == t:
+                    return 1 + len(t)
+        return 0
+
+    node = Node("loop", operands=[Node("strict", operands=[
+        unit_node(anchor),
+        Node("alt", operands=[
+            unit_node(t[0]) if len(t) == 1 else
+            Node("strict", operands=[unit_node(u) for u in t])
+            for t in sorted(tails, key=repr)])])])
+    return step, node
+
+
+def body_runs(unit_lists, step):
+    """Per trace, (start, end, iterations) of each maximal run of a body
+    (step(units, i) = length of one iteration at i, 0 if none)."""
+    out = []
+    for units in unit_lists:
+        runs, i = [], 0
+        while i < len(units):
+            j, n = i, 0
+            while j < len(units) and step(units, j):
+                j += step(units, j)
+                n += 1
+            if n:
+                runs.append((i, j, n))
+                i = j
+            else:
+                i += 1
+        out.append(runs)
+    return out
+
+
+def fixed_count(counts_per_trace):
+    """Exactly one run per trace, counts within MAX_COUNT_SPREAD: a block
+    reused a set number of times, not a loop (as is_bounded_repetition)."""
+    if any(len(c) != 1 for c in counts_per_trace):
+        return False
+    counts = [c[0] for c in counts_per_trace]
+    return max(counts) - min(counts) <= MAX_COUNT_SPREAD
+
+
+def body_is_loop(runs):
+    """Some run of MIN_ITERATIONS iterations, and not a fixed count."""
+    counts = [[n for _, _, n in r] for r in runs]
+    return (max((n for c in counts for n in c), default=0) >= MIN_ITERATIONS
+            and not fixed_count(counts))
+
+
+def shared_fixed_run(token_lists, symbols):
+    """Every trace has a run of MIN_ITERATIONS units over symbols, and the
+    long runs of all traces start (or end) with the same MIN_ITERATIONS
+    units: a fixed sequence the traces share, not a loop."""
+    longs = []
+    for tokens in token_lists:
+        runs = [[t[0] for t in r] for r in runs_within(tokens, symbols)
+                if len(r) >= MIN_ITERATIONS]
+        if not runs:
+            return False
+        longs.append(runs)
+    for cut in (slice(0, MIN_ITERATIONS), slice(-MIN_ITERATIONS, None)):
+        if set.intersection(*({tuple(r[cut]) for r in runs}
+                              for runs in longs)):
+            return True
+    return False
+
+
+def is_alt_loop(token_lists, edges, symbols):
+    """The tests of find_alt_loops (density, a long run, order freedom)
+    plus: not a fixed count, not a run every trace shares."""
+    pairs = sum((a, b) in edges for a in symbols for b in symbols)
+    if pairs < MIN_ALT_LOOP_DENSITY * len(symbols) ** 2:
+        return False
+    per_trace = [runs_within(tokens, symbols) for tokens in token_lists]
+    runs = [run for r in per_trace for run in r]
+    return (any(len(run) >= MIN_ITERATIONS for run in runs)
+            and not fixed_count([[len(run) for run in r] for r in per_trace])
+            and not shared_fixed_run(token_lists, symbols)
+            and explained_ends(symbols, runs, {run[0][0] for run in runs})
+            and explained_ends(symbols, runs, {run[-1][0] for run in runs}))
+
+
+def mark_body_loop(segment_group, token_lists, node, runs):
+    """Mark the runs of a body that have 2 or more iterations or sit in
+    the context of such a run (same unit just before or after)."""
+    ref = FragmentRef("LOOP", fragmentRegistry.get_id(node))
+    unit_lists = [[t[0] for t in tokens] for tokens in token_lists]
+    lefts, rights = set(), set()
+    for units, spans in zip(unit_lists, runs):
+        for a, b, n in spans:
+            if n >= 2:
+                left, right = neighbours(units, a, b)
+                lefts.add(left)
+                rights.add(right)
+    for seg, tokens, units, spans in zip(segment_group, token_lists,
+                                         unit_lists, runs):
+        for a, b, n in spans:
+            left, right = neighbours(units, a, b)
+            if n >= 2 or left in lefts or right in rights:
+                for k in range(tokens[a][1], tokens[b - 1][2]):
+                    seg[k].combinedFragment = ref
+                    seg[k].operand = seg[k].identifier
+
+
+def find_pattern_loops(segment_group, current_level, used=()):
+    """
+    Detect and mark the loops of repeated-pattern groups (see above) that
+    avoid the messages in used. Returns the messages now inside a loop.
+    """
+    sequences = [[msg.identifier for msg in seg] for seg in segment_group]
+    units = chain_units(sequences)
+    token_lists = [tokenize(ids, units) for ids in sequences]
+    unit_lists = [[t[0] for t in tokens] for tokens in token_lists]
+    edges = {(a, b) for us in unit_lists for a, b in zip(us, us[1:])}
+
+    patterns = {smallest_rotation(p) for us in unit_lists
+                for p in repeated_patterns(us)}
+    patterns = [p for p in patterns
+                if not any(x in used for u in p for x in u)]
+
+    taken = set()
+    for group in sorted(group_patterns(patterns),
+                        key=lambda g: (-len(g), sorted(g, key=repr))):
+        if len(group) < MIN_PATTERNS:
+            continue
+        symbols = {u for p in group for u in p}
+        if is_alt_loop(token_lists, edges, symbols):
+            mark_alt_loop(segment_group, symbols, current_level)
+            taken |= {x for u in symbols for x in u}
+            continue
+        shapes = []
+        columns = align_columns(group)
+        if columns:
+            shapes.append(column_body(columns))
+        tails = anchor_tails(group)
+        if tails:
+            shapes.append(tail_body(*tails))
+        for step, node in shapes:
+            runs = body_runs(unit_lists, step)
+            if body_is_loop(runs):
+                mark_body_loop(segment_group, token_lists, node, runs)
+                taken |= {x for u in symbols for x in u}
+                break
+    return taken
+
+
 def process_loops(segment_group, current_level ):
     """
     Loop detection over one segment group (paper Algorithm 2).
 
     First, loops over a choice (find_alt_loops: messages following each
     other in any order) are marked as loop(alt(S)); the paper's algorithm
-    only finds fixed repeated bodies. Their messages are then left out of
-    the fixed-body candidates below.
+    only finds fixed repeated bodies. Then groups of repeated patterns over
+    the other messages are read as loops over a choice or over a body of
+    choices (find_pattern_loops). The messages of both are left out of the
+    fixed-body candidates below.
 
     Candidates are patterns repeated at least 4 times in a row in some
     trace, minus fixed repetitions (is_bounded_repetition). They are taken
@@ -517,6 +818,8 @@ def process_loops(segment_group, current_level ):
     for symbols in alt_loops:
         mark_alt_loop(segment_group, symbols, current_level)
     in_alt_loop = {x for units in alt_loops for unit in units for x in unit}
+    in_alt_loop |= find_pattern_loops(segment_group, current_level,
+                                      in_alt_loop)
 
     detected = [
         detect_simple_loops(seg, current_level, mark=False)
@@ -543,4 +846,4 @@ def process_loops(segment_group, current_level ):
             continue
         mark_runs_in_context(segment_group, detected, pattern, current_level)
 
-    return bool(accepted) or bool(alt_loops)
+    return bool(accepted) or bool(in_alt_loop)

@@ -18,8 +18,12 @@ from detection.alternatives import (                              # noqa: E402
     factor_operands, refine_alt_structure,
 )
 from detection.loop import (                                      # noqa: E402
-    find_alt_loops, is_bounded_repetition, process_loops, run_lengths,
+    find_alt_loops, find_pattern_loops, is_bounded_repetition,
+    process_loops, repeated_patterns, run_lengths, shared_fixed_run,
+    smallest_rotation,
+    tokenize,
 )
+from core.fragment import fragmentRegistry                        # noqa: E402
 from export.fsm import build_fsm, to_dot                          # noqa: E402
 from evaluation.compare import (                                  # noqa: E402
     accepts_sequence, difference, from_fsm, parse_blocs,
@@ -335,6 +339,91 @@ class LoopTests(unittest.TestCase):
         group = [self.seg([9] * n) for n in (3, 4, 6, 8, 5, 7)]
         for mk in self.looped(group):
             self.assertTrue(all(mk))
+
+
+class PatternLoopTests(unittest.TestCase):
+    """Loops inferred from repeated patterns (detection/loop.py:
+    find_pattern_loops)."""
+
+    def seg(self, ids):
+        return [_Msg(x) for x in ids]
+
+    def found(self, group):
+        """Messages put in a loop, per-trace masks, and the loop node."""
+        with quiet():
+            taken = find_pattern_loops(group, 0)
+        refs = {m.combinedFragment for s in group for m in s
+                if m.combinedFragment is not None}
+        node = (fragmentRegistry.get_structure(refs.pop().id)
+                if len(refs) == 1 else None)
+        masks = [[m.combinedFragment is not None for m in s] for s in group]
+        return taken, masks, node
+
+    def test_repeated_patterns(self):
+        self.assertEqual(repeated_patterns([1, 1, 2, 3, 2, 3, 4]),
+                         {(1,), (2, 3)})
+        self.assertEqual(smallest_rotation((3, 1, 2)), (1, 2, 3))
+
+    def test_loop_over_alt(self):
+        group = [self.seg([0, 1, 1, 2, 2, 1, 2, 1, 2, 6]),
+                 self.seg([0, 2, 2, 1, 1, 2, 1, 6]),
+                 self.seg([0, 1, 2, 1, 2, 2, 1, 1, 6])]
+        taken, masks, node = self.found(group)
+        self.assertEqual(taken, {1, 2})
+        self.assertEqual(node, Node("loop", operands=[Node("alt", operands=[
+            Node("message", value=1), Node("message", value=2)])]))
+        for mask in masks:
+            self.assertEqual(mask, [False] + [True] * (len(mask) - 2)
+                             + [False])
+
+    def test_loop_over_columns(self):
+        # loop(3 alt(4, 5) 8): no fixed body repeats 4 times
+        group = [self.seg([0, 3, 4, 8, 3, 4, 8, 3, 5, 8, 3, 5, 8, 6]),
+                 self.seg([0, 3, 5, 8, 3, 5, 8, 3, 4, 8, 3, 4, 8, 3, 4, 8,
+                           6]),
+                 self.seg([0, 3, 4, 8, 3, 5, 8, 6])]
+        taken, masks, node = self.found(group)
+        self.assertEqual(taken, {3, 4, 5, 8})
+        self.assertEqual(node, Node("loop", operands=[Node("strict", operands=[
+            Node("message", value=3),
+            Node("alt", operands=[Node("message", value=4),
+                                  Node("message", value=5)]),
+            Node("message", value=8)])]))
+        self.assertEqual(masks[2], [False] + [True] * 6 + [False])
+
+    def test_loop_over_anchor_and_tails(self):
+        # loop(0 alt(1, 2 1)): bodies of different lengths
+        group = [self.seg([9, 0, 1, 0, 1, 0, 2, 1, 0, 2, 1, 6]),
+                 self.seg([9, 0, 2, 1, 0, 2, 1, 0, 1, 0, 1, 0, 1, 6]),
+                 self.seg([9, 0, 1, 6])]
+        taken, masks, node = self.found(group)
+        self.assertEqual(taken, {0, 1, 2})
+        self.assertEqual(node, Node("loop", operands=[Node("strict", operands=[
+            Node("message", value=0),
+            Node("alt", operands=[
+                Node("message", value=1),
+                Node("strict", operands=[Node("message", value=2),
+                                         Node("message", value=1)])])])]))
+        # a single iteration in the loop's context is marked too
+        self.assertEqual(masks[2], [False, True, True, False])
+
+    def test_fewer_than_four_iterations_is_not_a_loop(self):
+        group = [self.seg([0, 3, 4, 3, 4, 3, 5, 6]),
+                 self.seg([0, 3, 5, 3, 5, 3, 4, 6])]
+        self.assertEqual(self.found(group)[0], set())
+
+    def test_block_reused_a_fixed_number_of_times_is_not_a_loop(self):
+        group = [self.seg([0, 3, 4, 3, 4, 3, 5, 3, 5, 6]),
+                 self.seg([0, 3, 5, 3, 5, 3, 4, 3, 4, 6])]
+        self.assertEqual(self.found(group)[0], set())
+
+    def test_run_every_trace_starts_alike_is_fixed(self):
+        tokens = [tokenize(ids, {}) for ids in (
+            [0, 1, 1, 2, 2, 1, 6], [0, 1, 1, 2, 2, 2, 1, 6],
+            [0, 1, 1, 2, 2, 1, 2, 2, 6])]
+        self.assertTrue(shared_fixed_run(tokens, {(1,), (2,)}))
+        tokens[2] = tokenize([0, 2, 1, 1, 2, 2, 6], {})
+        self.assertFalse(shared_fixed_run(tokens, {(1,), (2,)}))
 
 
 # ---------------------------------------------------------------
