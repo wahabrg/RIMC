@@ -17,11 +17,7 @@ class Node:
         self.value = value
         self.operands = operands or []
         self.message = message
-        # self.level = level
 
-    # -------------------------------------------------
-    # Helpers
-    # -------------------------------------------------
 
     @property
     def is_message(self):
@@ -51,9 +47,6 @@ class Node:
             )
         return self.operands[0]
 
-    # -------------------------------------------------
-    # Container behaviour
-    # -------------------------------------------------
 
     def __iter__(self):
         return iter(self.operands)
@@ -64,9 +57,6 @@ class Node:
     def __getitem__(self, index):
         return self.operands[index]
 
-    # -------------------------------------------------
-    # Equality
-    # -------------------------------------------------
 
     def __eq__(self, other):
 
@@ -105,9 +95,6 @@ class Node:
 
         raise ValueError(self.operator)
     
-    # -------------------------------------------------
-    # Display
-    # -------------------------------------------------
 
     def __repr__(self):
 
@@ -124,4 +111,3 @@ class Node:
             return "strict(" + ", ".join(map(str, self.operands)) + ")"
 
         return f"{self.operator}({self.operands})"
-

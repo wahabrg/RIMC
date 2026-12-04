@@ -25,6 +25,8 @@ transitions plus "stop" when the state is final (seeded, reproducible).
 Options:
   --strategies a,b   strategy folders to use (default: all found)
   --programs N       only the first N programs (by number)
+  --sample N         only N programs drawn at random (seeded, the same
+                     ones on every run; --seed S to draw another set)
   --jobs N           parallel processes (default: CPU count)
   --samples N        sampled sequences per direction (default 500)
   --timeout S        seconds per run (default 300)
@@ -223,6 +225,8 @@ def main(argv):
     ap.add_argument("category")
     ap.add_argument("--strategies")
     ap.add_argument("--programs", type=int)
+    ap.add_argument("--sample", type=int)
+    ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--samples", type=int, default=500)
     ap.add_argument("--timeout", type=int, default=300)
@@ -232,6 +236,9 @@ def main(argv):
     programs = program_dirs(args.category)
     if args.programs:
         programs = programs[:args.programs]
+    if args.sample and args.sample < len(programs):
+        programs = sorted(random.Random(args.seed).sample(programs,
+                                                          args.sample))
     wanted = set(args.strategies.split(",")) if args.strategies else None
 
     jobs = [

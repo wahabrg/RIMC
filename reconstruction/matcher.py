@@ -1,5 +1,3 @@
-# reconstruction/matcher.py
-
 from core.model import Node
 
 

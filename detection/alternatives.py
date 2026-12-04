@@ -81,96 +81,47 @@ def normalize_node(node):
     if node is None:
         return None
 
-    node_type = node.operator
-
-    # -----------------------------------
-    # ALT
-    # -----------------------------------
-    if node_type == "alt":
-
+    if node.operator == "alt":
         operands = []
-
         for op in node.operands:
-
             op = normalize_node(op)
-
-            if op is None:
-                continue
-
-            operands.append(op)
-
-        # remove duplicate operands
-        unique = []
-        for op in operands:
-            if op not in unique:
-                unique.append(op)
-
-        operands = unique
-
-        # no operand
-        if len(operands) == 0:
+            if op is not None and op not in operands:
+                operands.append(op)
+        if not operands:
             return None
-
-        # only one operand -> not an alt
         if len(operands) == 1:
-            only = operands[0]
-
-            return only
-
-            # return only
-
+            return operands[0]
         node.operands = operands
         return node
 
-    # -----------------------------------
-    # STRICT
-    # -----------------------------------
-    if node_type == "strict":
-
+    if node.operator == "strict":
         children = []
-
         for child in node.operands:
-
             child = normalize_node(child)
-
             if child is None:
                 continue
-
-            # flatten strict(strict(...))
             if child.operator == "strict":
                 children.extend(child.operands)
             else:
                 children.append(child)
-
-        if len(children) == 0:
+        if not children:
             return None
-
         if len(children) == 1:
             return children[0]
-
         node.operands = children
         return node
 
-    # -----------------------------------
-    # OPT
-    # -----------------------------------
-    if node_type == "opt":
-
+    if node.operator == "opt":
         if not node.operands:
             return None
-
         operand = normalize_node(node.operands[0])
-
         if operand is None:
             return None
-
-        # opt(opt(x)) -> opt(x)
         if operand.operator == "opt":
             return operand
-
         node.operands = [operand]
         return node
-    
+
     return node
 
 

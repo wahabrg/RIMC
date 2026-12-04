@@ -1,5 +1,3 @@
-# core/messageRepository.py
-
 class MessageRepository:
 
     def __init__(self):

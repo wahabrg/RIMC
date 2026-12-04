@@ -24,7 +24,7 @@ Pure Python 3 standard library: no requirements file, no build step, no linter c
 | Algorithm 2, loop detection (repeated contiguous subsequence, propagated across similar fragments) | `detection/loop.py` |
 | Algorithm 3, alt/opt detection (remove duplicate operands, filter optional prefix/suffix subsequences, factor left/right stems recursively) | `detection/alternatives.py:refine_alt_structure` |
 | Hierarchical abstraction (collapse each level's fragments into combined-traces, then repeat) | `reconstruction/abstract.py:lift_to_combined_traces`, recursion in `build_sd` |
-| Algorithm 4, trace merging | replaced by `detection/permanent.py:assemble_final_structure` (slot by slot: permanent blocks as-is, alt/opt factoring of each gap). `reconstruction/merge.py` is no longer used: it duplicated and misordered elements when several optional parts were absent |
+| Algorithm 4, trace merging | replaced by `detection/permanent.py:assemble_final_structure` (slot by slot: permanent blocks as-is, alt/opt factoring of each gap). The paper's position-by-position merge was dropped: it duplicated and misordered elements when several optional parts were absent |
 | Algorithm 5, model extraction (expand fragments top-down through the levels) | `render/resolver.py:Resolver.expand` |
 | Table 11, SD → FSM | `export/fsm.py` |
 
@@ -76,7 +76,6 @@ Run it from the repo root: imports are package-relative to the root (`from core.
 Things to know before running:
 - `main.py` calls `os.system('cls')` at import time.
 - Output is very verbose debug `print`s, then the PlantUML text.
-- Some files (for example `detection/alternatives.py`) are not valid UTF-8 (they contain legacy-encoded emoji in comments). Edit them with shell tools that keep the encoding, or ask before converting them.
 
 ## Tests
 
@@ -95,8 +94,10 @@ python -m unittest tests.test_units.FactoringTests.test_dense_product_generalize
 The full evaluation sets live outside the repo, in `C:/Users/Public/Documents/AISDRE_care`: one folder per category (`evalaa`, `evalb`, `evalc`, `evald`, `evale`, `evalf`, `evalG`, `evalhh`, `evalii`, `evalj`, `evalkk`; each has a `config.txt` with the generator settings). Each holds programs `_1`…`_100`, each with `blocs_sd_model.txt` and 7 trace folders (Biased, Unbiased, Uniform, StateVector prandom 0/0.2/0.5/1).
 
 ```
-python -m evaluation.benchmark C:/Users/Public/Documents/AISDRE_care/evalc [--programs N] [--strategies a,b] [--out results.jsonl]
+python -m evaluation.benchmark C:/Users/Public/Documents/AISDRE_care/evalc [--programs N | --sample N [--seed S]] [--strategies a,b] [--out results.jsonl]
 ```
+
+`--sample 10` scores 10 programs drawn with a fixed seed, the same ones on every run; use it while a change is in progress, and run all programs once it has stabilized.
 
 Each run gets its own process. It reports: the model accepts its own traces, the reference accepts them, language equality, precision and recall (500 seeded random walks each way), F1 and state counts, per strategy. A category takes about 1.5 minutes.
 
@@ -109,14 +110,14 @@ One message per line in `.txt` files: `C<class>[O<obj>]:C<class>[O<obj>].<method
 1. **Parse** (`main.py`): lines → `core.message.Message` → `core.trace.Trace`.
 2. **Normalize** (`Normalization/normalize.py`): each message becomes a `NormalMessage` with sender/receiver `C+O` strings. Each distinct `(sender, method, receiver)` gets one integer `identifier` across all traces. From here on, the algorithms work on these identifiers. `messageRepository` maps identifier → message so the renderer can recover the labels.
 3. **Iterative abstraction** (`detection/permanent.py:build_sd`, recursive by level):
-   - `detectPerm`: finds *permanent* messages (present in every trace, same count, in a consistent order via LCS), matches them as the leftmost subsequence of each trace (`permanentOrder`), and groups them into GSD blocks: consecutive permanents adjacent in every trace. Each block gets a unique `permanentBlock` id, so two equal blocks (the same reused call) that happen to be adjacent in one trace are not merged by `split_with_labels` or `lift_to_combined_traces`. It then recurses into the gaps between permanents.
+   - `detectPerm`: finds *permanent* messages (present in every trace, same count, in a consistent order via LCS), matches them as the leftmost subsequence of each trace (`permanentOrder`). When no message has the same count in every trace (calls reused by optional parts, category i), it falls back to `forced_occurrences` (not in the paper): the elements of a longest common subsequence of all traces whose leftmost and rightmost matches agree in every trace, assigned by position (`assign_permanent_positions`). It then groups the permanents into GSD blocks: consecutive permanents adjacent in every trace. Each block gets a unique `permanentBlock` id, so two equal blocks (the same reused call) that happen to be adjacent in one trace are not merged by `split_with_labels` or `lift_to_combined_traces`. It then recurses into the gaps between permanents.
    - `handle_non_permanent_level`: splits the traces into aligned segment groups between permanents (`build_groups`), runs loop detection (`detection/loop.py:process_loops`), and runs alt/opt detection (`detection/alternatives.py:refine_alt_structure`, then `reconstruction/abstract.py:assign_structure`) only if no loop was found.
    - `reconstruction/abstract.py:lift_to_combined_traces` collapses the detected fragments into `CombinedMessage`s, giving a shorter trace set for the next level. Every level is appended to the module-global `globaltraceslevels`.
    - The recursion continues while the total trace length shrinks. When it stops shrinking, `assemble_final_structure` builds the root `strict` `Node` from the aligned slots.
 4. **Resolve** (`render/resolver.py:Resolver`): expands the root, from the top level down through `globaltraceslevels`, back into a tree of concrete messages.
 5. **Simplify** (`detection/alternatives.py:normalize_node`): flattens nested `strict` nodes and removes empty or single-child wrappers.
 6. **Render** (`render/plantuml.py:PlantUMLRenderer`): writes `alt`/`loop`/`opt` blocks and `A -> B : M` lines to `diagram.puml`. `render/printer.py:ASTPrinter` (a `NodeVisitor`) prints the debug tree.
-7. **FSM export** (`export/fsm.py`, paper Table 11): builds an ε-NFA from the same normalized tree, with fresh start/end states per fragment so nested fragments can't leak into each other. A loop means one or more iterations. It then removes ε transitions, merges states with identical futures, renumbers states `S1…` in BFS order, and writes `diagram.dot`. Transition labels use the trace input format (`C0[O1]:C4[O10].M1()`). The paper's running example `strict(1,2,alt(loop(4),3),5,opt(4))` must give its Fig. 6: 7 states, 8 transitions.
+7. **FSM export** (`export/fsm.py`, paper Table 11): builds an ε-NFA from the same normalized tree, with fresh start/end states per fragment so nested fragments can't leak into each other. A loop means one or more iterations. It then removes ε transitions, merges states with identical futures, renumbers states `S1…` in BFS order, and writes `diagram.dot`. The numbering can differ between runs of the same input (set order follows Python's hash randomization); the automaton does not. Set `PYTHONHASHSEED=0` to compare outputs byte for byte. Transition labels use the trace input format (`C0[O1]:C4[O10].M1()`). The paper's running example `strict(1,2,alt(loop(4),3),5,opt(4))` must give its Fig. 6: 7 states, 8 transitions.
 
 ## Core data model
 
@@ -129,4 +130,3 @@ One message per line in `.txt` files: `C<class>[O<obj>]:C<class>[O<obj>].<method
 - Message objects (`NormalMessage`, `CombinedMessage`) are annotated in place during detection (`permanentOrder`, `combinedFragment`, `operand`), so detection passes mutate their input traces.
 - State lives in module-level globals (`fragmentRegistry`, `messageRepository`, `globaltraceslevels`). One process handles one run; nothing resets them.
 
-Empty placeholder modules: `core/operators.py`, `export/plantuml_exporter.py` (PlantUML lives in `render/`), `reconstruction/aligner.py`, `reconstruction/builder.py`, `utils/helpers.py`.

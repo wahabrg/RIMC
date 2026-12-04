@@ -1,27 +1,24 @@
 from collections import Counter, defaultdict
-from core.fragment import FragmentRef
-from core.fragment import fragmentRegistry
+
+from core.fragment import FragmentRef, fragmentRegistry
 from core.model import Node
 
+
 def find_minimal_repeat(seq, start, max_window=6):
+    """The shortest body (up to max_window messages) repeated at least 4
+    times (tau) from seq[start], as (pattern, count, end index), or None."""
     n = len(seq)
-
     for size in range(1, max_window + 1):
-        if start + 4*size > n:
+        if start + 4 * size > n:
             continue
-
-        pattern = seq[start:start+size]
-
+        pattern = seq[start:start + size]
         count = 1
         j = start + size
-
-        while j + size <= n and seq[j:j+size] == pattern:
+        while j + size <= n and seq[j:j + size] == pattern:
             count += 1
             j += size
-
         if count >= 4:
-            return pattern, count, j  # end index
-
+            return pattern, count, j
     return None
 
 # A pattern whose repetition count differs by at most this much across the
@@ -110,121 +107,35 @@ def mark_loop(trace, loop, current_level):
 
 
 def detect_simple_loops(trace, current_level, mark=True):
+    """Runs of a body repeated at least 4 times, left to right, as
+    {pattern, start, end, count}; marked as loops when mark is set."""
     ids = [msg.identifier for msg in trace]
-
     i = 0
     loops = []
-
     while i < len(ids):
         result = find_minimal_repeat(ids, i)
-
         if result:
             pattern, count, end = result
-
-            loops.append({
-                "pattern": pattern,
-                "start": i,
-                "end": end,
-                "count": count
-            })
-            
+            loops.append({"pattern": pattern, "start": i, "end": end,
+                          "count": count})
             if mark:
                 mark_loop(trace, loops[-1], current_level)
-
-            i = end  # skip detected loop
-
+            i = end
         else:
             i += 1
-
     return loops
 
 
 def make_loop_node(pattern, current_level):
-
-    return Node(
-        "loop",
-        operands=[
-            Node(
-                "strict",
-                operands=[
-                    Node("message", value=m)
-                    for m in pattern
-                ]
-            )
-        ]
-    )
+    return Node("loop", operands=[Node("strict", operands=[
+        Node("message", value=m) for m in pattern
+    ])])
 
 
 def make_loop_ref(pattern, current_level):
-
     node = make_loop_node(pattern, current_level)
+    return FragmentRef("LOOP", fragmentRegistry.get_id(node))
 
-    return FragmentRef(
-        "LOOP",
-        fragmentRegistry.get_id(node)
-    )
-
-def is_compatible_with_loop(segment, pattern):
-    ids = [msg.identifier for msg in segment]
-    pattern = list(pattern)
-    size = len(pattern)
-
-    i = 0
-    while i < len(ids):
-        # print(ids[i:i+size],'     vs    ', pattern)
-        if i + size <= len(ids) and ids[i:i+size] == pattern:
-            i += size
-            
-        else:
-            # allow prefix (partial execution)
-            if ids[i:] == pattern[:len(ids) - i]:
-                return True
-            return False
-
-    return True
-
-def validate_loops(segment_group, loop_candidates):
-    valid = []
-
-    for pattern in loop_candidates:
-        print (list(pattern))
-        if any(is_compatible_with_loop(seg, pattern) for seg in segment_group):
-            valid.append(list(pattern))
-
-    return valid
-
-# def build_loop_node(pattern, Node):
-#     return Node('loop', children=[
-#         Node('strict', [
-#             Node('message', value=x) for x in pattern
-#         ])
-#     ])
-    
-def inject_loops(segment, pattern, current_level):
-    ids = [msg.identifier for msg in segment]
-    size = len(pattern)
-    injected =False
-    i = 0
-    while i <= len(ids) - size:
-        if ids[i:i+size] == pattern:
-            
-            loopRef = make_loop_ref(pattern, current_level)
-            
-            for j in range(i, i+size):
-                if segment[j].combinedFragment != loopRef:
-                    # segment[j].combinedFragment = 'loop'+ str(pattern)
-                    
-                    segment[j].combinedFragment = loopRef
-                    # segment[j].combinedFragment = {
-                    # "type": "loop",
-                    # "pattern": pattern
-                    # }
-                    # print('............... injeted:','loop'+ str(pattern))
-                    injected =True
-            i += size
-        else:
-            i += 1
-    return injected        
 
 def neighbours(ids, start, end):
     """Identifiers just before and after ids[start:end] (None at an edge)."""
@@ -868,7 +779,7 @@ def find_pattern_loops(segment_group, current_level, used=()):
     return taken
 
 
-def process_loops(segment_group, current_level ):
+def process_loops(segment_group, current_level):
     """
     Loop detection over one segment group (paper Algorithm 2).
 
