@@ -9,7 +9,7 @@ list per trace, possibly empty) into a strict/alt/opt structure:
   3. product split S ~ A . B ("a choice, then a choice"), which may admit
      unobserved combinations, but only if the observed operands fill at
      least MIN_PRODUCT_DENSITY of A x B (e.g. 15 of 16 do, 3 of 4 do not),
-     and never between a call and a call nested in it (d/_85)
+     and without placing a nested call after a call it cannot run in
   4. otherwise alt, grouping operands that share their first message
 
 The result accepts every operand; it accepts more only through step 3.
@@ -191,14 +191,17 @@ def _product_split(seqs, nested=_never):
     """
     Best split of seqs into A . B (both with >= 2 members): every s in seqs
     is a + b with a in A, b in B, and the observed seqs fill at least
-    MIN_PRODUCT_DENSITY of A x B. Searched from both ends. A cut never
-    falls between x and y when nested(x, y): y runs inside the call x
-    (sent by its receiver), so b cannot start with it. Returns (A, B) as
-    ordered lists, or None.
+    MIN_PRODUCT_DENSITY of A x B, without an unseen combination that
+    puts a nested call after the wrong caller (_keeps_nesting). Searched
+    from both ends. Returns (A, B) as ordered lists, or None.
     """
-    best = _product_split_left(seqs, nested)
-    rev = _product_split_left([s[::-1] for s in seqs],
-                              lambda x, y: nested(y, x))
+    S = set(seqs)
+    best = _product_split_left(
+        seqs, lambda A, B: _keeps_nesting(A, B, S, nested))
+    rev = _product_split_left(
+        [s[::-1] for s in seqs],
+        lambda A, B: _keeps_nesting([b[::-1] for b in B],
+                                    [a[::-1] for a in A], S, nested))
     if rev is not None:
         A, B = rev
         cand = ([b[::-1] for b in B], [a[::-1] for a in A])
@@ -207,8 +210,26 @@ def _product_split(seqs, nested=_never):
     return best
 
 
-def _product_split_left(seqs, nested):
-    """Candidates for A: the prefix sets {a : a + t in S} of suffixes t."""
+def _keeps_nesting(A, B, S, nested):
+    """
+    False when an unseen combination a + b starts b with a call y nested
+    in the last call of some other a (y runs inside it, sent by its
+    receiver) but not in the last call of a: y could not run there
+    (d/_85: alt(0 opt(2) | 3), 2 nested in 0, is not alt(0, 3) . opt(2)).
+    """
+    for b in B:
+        if not b:
+            continue
+        callers = {a[-1] for a in A if a and nested(a[-1], b[0])}
+        if callers and any(a and a[-1] not in callers and a + b not in S
+                           for a in A):
+            return False
+    return True
+
+
+def _product_split_left(seqs, ok):
+    """Candidates for A: the prefix sets {a : a + t in S} of suffixes t;
+    a split is kept only if ok(A, B)."""
     S = set(seqs)
 
     prefixes = {}
@@ -236,8 +257,7 @@ def _product_split_left(seqs, nested):
             covered = True
             for s in seqs:
                 cuts = [i for i in range(len(s) + 1)
-                        if s[:i] in Aset and s[i:] in Bset
-                        and not (0 < i < len(s) and nested(s[i - 1], s[i]))]
+                        if s[:i] in Aset and s[i:] in Bset]
                 if not cuts:
                     covered = False
                     break
@@ -251,6 +271,8 @@ def _product_split_left(seqs, nested):
             if len(A) < 2 or len(B) < 2:
                 continue
             if len(S) < MIN_PRODUCT_DENSITY * len(A) * len(B):
+                continue
+            if not ok(A, B):
                 continue
             cost = _size(A) + _size(B)
             if cost >= _size(S):

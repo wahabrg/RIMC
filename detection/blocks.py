@@ -37,10 +37,9 @@ def occurrences(seqs, gram):
 def extend(seqs, occ, step, start_off):
     """The columns from start_off going step (+1 or -1) while every
     occurrence has a message there, stopping after MAX_VAR_RUN choice
-    columns in a row, trimmed to end on a fixed column. A choice column
-    holding the message of a fixed column next to it is a shift (some
-    occurrences have one message more there: d/_35, c/_69), not a
-    choice: the block stops before it."""
+    columns in a row, trimmed to end on a fixed column. A shift (some
+    occurrences have one message more there) is not a choice: the block
+    stops before it (see shifted)."""
     cols, off, var_run = [], start_off, 0
     previous = {seqs[occ[0][0]][occ[0][1] + start_off - step]}
     while True:
@@ -52,7 +51,8 @@ def extend(seqs, occ, step, start_off):
             col[seqs[t][j]] += 1
         col = set(col)
         if len(col) == 1:
-            if cols and len(cols[-1]) > 1 and col <= cols[-1]:
+            if (cols and len(cols[-1]) > 1 and col <= cols[-1]
+                    and shifted(seqs, occ, off, step, next(iter(col)))):
                 return trim(cols)
             var_run = 0
         else:
@@ -63,6 +63,21 @@ def extend(seqs, occ, step, start_off):
         cols.append(col)
         previous = col
         off += step
+
+
+def shifted(seqs, occ, off, step, v):
+    """
+    The choice column before the fixed column v at off holds v too: a
+    shift when every occurrence with another message there reads v twice
+    after it, as the others do (c/_69: 7 7 8 and 7 7 17 8, read from the
+    8). Without that (5 6 6 and 4 6 6 x), it is a real choice next to v.
+    """
+    for t, i in occ:
+        if seqs[t][i + off - step] != v:
+            j = i + off + step
+            if not (0 <= j < len(seqs[t]) and seqs[t][j] == v):
+                return False
+    return True
 
 
 def trim(cols):

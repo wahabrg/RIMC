@@ -186,6 +186,15 @@ class FactoringTests(unittest.TestCase):
         node = factor_operands(ops, lambda x, y: (x, y) == (0, 2))
         self.assertTrue(all(accepts(node, o) for o in ops))
         self.assertFalse(accepts(node, [3, 2, 1]))
+        # d/_71: (0 1 opt(2)) twice, then opt(0 1 opt(2)), 2 nested in 1
+        # (and 1 in 0): cuts right after the caller are fine
+        ops = [[0, 1, 0, 1], [0, 1, 0, 1, 0, 1], [0, 1, 0, 1, 2],
+               [0, 1, 0, 1, 2, 0, 1, 2], [0, 1, 2, 0, 1], [0, 1, 2, 0, 1, 0, 1],
+               [0, 1, 2, 0, 1, 0, 1, 2], [0, 1, 2, 0, 1, 2],
+               [0, 1, 2, 0, 1, 2, 0, 1], [0, 1, 2, 0, 1, 2, 0, 1, 2]]
+        nested = {(0, 1), (1, 2)}
+        self.assertEqual(factor_operands(ops, lambda x, y: (x, y) in nested),
+                         factor_operands(ops))
 
     def test_sparse_product_does_not_generalize(self):
         ops = [[1, 3], [1, 4], [2, 3]]        # 3 of 4 combinations
@@ -679,9 +688,12 @@ class RecurringBlockTests(unittest.TestCase):
         self.assertEqual(extend(seqs, occ, 1, 3), [])
         seqs = [[1, 2, 3, 7, 4, 5], [1, 2, 3, 8, 4, 5]] * 2
         self.assertEqual(extend(seqs, occ, 1, 3), [{7, 8}, {4}, {5}])
-        # 3 then 4 or 5, then 4: the 4 is shifted (c/_69)
-        seqs = [[1, 2, 3, 4, 4, 6], [1, 2, 3, 5, 4, 6]] * 2
+        # 3, then 4 4 or 5 4 4: the 5 is one message more (c/_69)
+        seqs = [[1, 2, 3, 4, 4, 6], [1, 2, 3, 5, 4, 4]] * 2
         self.assertEqual(extend(seqs, occ, 1, 3), [])
+        # 3, then 4 4 or 5 4 6: a choice next to 4, no shift (i/_99)
+        seqs = [[1, 2, 3, 4, 4, 6], [1, 2, 3, 5, 4, 6]] * 2
+        self.assertEqual(extend(seqs, occ, 1, 3), [{4, 5}, {4}, {6}])
 
 
 
