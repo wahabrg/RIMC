@@ -15,7 +15,7 @@ from core.fragment import FragmentRef, fragmentRegistry
 from core.model import Node
 
 K = 3                 # seed length
-MIN_OCC = 4           # occurrences of the seed, over all traces
+MIN_OCC = 4           # occurrences of the seed, over distinct traces
 MAX_VAR_RUN = 2       # consecutive choice columns allowed
 MIN_DENSITY = 0.8     # observed share of the choice columns' combinations
 
@@ -80,7 +80,8 @@ def trim(cols):
 def candidate(seqs, gram):
     """(columns, spans) of the block grown around gram, or None."""
     occ = occurrences(seqs, gram)
-    if len(occ) < MIN_OCC:
+    # identical traces show the same occurrence again, not a reuse (d/_67)
+    if len({(tuple(seqs[t]), i) for t, i in occ}) < MIN_OCC:
         return None
     right = extend(seqs, occ, 1, len(gram))
     left = extend(seqs, occ, -1, -1)

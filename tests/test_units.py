@@ -678,6 +678,16 @@ class RecurringBlockTests(unittest.TestCase):
         )]
         self.assertFalse(find_recurring_block(segs, count()))
 
+    def test_identical_traces_are_not_reuse(self):
+        from itertools import count
+        from detection.blocks import find_recurring_block
+
+        # one occurrence per trace, each trace seen twice (d/_67)
+        segs = [[_Msg(x) for x in tr] for tr in (
+            [9, 1, 2, 3, 5, 6, 7], [8, 1, 2, 4, 5, 6, 7],
+        ) * 2]
+        self.assertFalse(find_recurring_block(segs, count()))
+
     def test_shift_is_not_a_choice(self):
         from detection.blocks import extend
 
