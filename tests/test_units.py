@@ -176,6 +176,17 @@ class FactoringTests(unittest.TestCase):
         self.assertTrue(accepts(node, [1, 15, 2]))
         self.assertEqual(len(language(node)), 16)
 
+    def test_product_never_separates_a_nested_call(self):
+        # d/_85: alt(0 opt(2) | 3) opt(1) 1 opt(9), where 2 is sent by the
+        # receiver of 0: 8 of the 10 combinations of {0, 3} x {1, 1 1, 1 9,
+        # 2 1, 1 1 9} are seen, but 2 cannot follow 3
+        ops = [[0, 1], [0, 1, 1], [0, 1, 9], [0, 2, 1], [3, 1], [3, 1, 1],
+               [3, 1, 1, 9], [3, 1, 9]]
+        self.assertTrue(accepts(factor_operands(ops), [3, 2, 1]))
+        node = factor_operands(ops, lambda x, y: (x, y) == (0, 2))
+        self.assertTrue(all(accepts(node, o) for o in ops))
+        self.assertFalse(accepts(node, [3, 2, 1]))
+
     def test_sparse_product_does_not_generalize(self):
         ops = [[1, 3], [1, 4], [2, 3]]        # 3 of 4 combinations
         node = factor_operands(ops)
@@ -668,6 +679,9 @@ class RecurringBlockTests(unittest.TestCase):
         self.assertEqual(extend(seqs, occ, 1, 3), [])
         seqs = [[1, 2, 3, 7, 4, 5], [1, 2, 3, 8, 4, 5]] * 2
         self.assertEqual(extend(seqs, occ, 1, 3), [{7, 8}, {4}, {5}])
+        # 3 then 4 or 5, then 4: the 4 is shifted (c/_69)
+        seqs = [[1, 2, 3, 4, 4, 6], [1, 2, 3, 5, 4, 6]] * 2
+        self.assertEqual(extend(seqs, occ, 1, 3), [])
 
 
 

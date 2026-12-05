@@ -7,7 +7,7 @@ from core.fragment import FragmentRef, fragmentRegistry
 from core.model import Node
 from detection.alternatives import normalize_node, refine_alt_structure
 from detection.blocks import find_recurring_block
-from detection.loop import process_loops
+from detection.loop import nested_calls, process_loops
 from reconstruction.abstract import assign_structure, lift_to_combined_traces
 
 # the combined traces of every abstraction level, read by the Resolver
@@ -366,7 +366,8 @@ def handle_non_permanent_level(traces, current_level, global_order, lenth,
             operands = [[ms.identifier for ms in se] for se in seg]
             print('op len:', len(operands), ' len sub op:', len(operands[0]),
                   'first candidate op: ', operands[0])
-            structure = refine_alt_structure(operands, current_level)
+            structure = refine_alt_structure(operands, current_level,
+                                             nested_calls(seg))
             print('alt:    ', structure)
             assign_structure(seg, structure)
 
@@ -403,7 +404,8 @@ def assemble_final_structure(traces, current_level):
         if is_permanent_block(group):
             parts.extend(Node("message", value=i) for i in operands[0])
         elif any(operands):
-            parts.append(refine_alt_structure(operands, current_level))
+            parts.append(refine_alt_structure(operands, current_level,
+                                              nested_calls(group)))
 
     root = normalize_node(Node("strict", operands=parts))
     if root is None or root.operator != "strict":

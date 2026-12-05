@@ -8,7 +8,8 @@ list per trace, possibly empty) into a strict/alt/opt structure:
   2. stems: a prefix or suffix shared by all operands -> strict
   3. product split S ~ A . B ("a choice, then a choice"), which may admit
      unobserved combinations, but only if the observed operands fill at
-     least MIN_PRODUCT_DENSITY of A x B (e.g. 15 of 16 do, 3 of 4 do not)
+     least MIN_PRODUCT_DENSITY of A x B (e.g. 15 of 16 do, 3 of 4 do not),
+     and never between a call and a call nested in it (d/_85)
   4. otherwise alt, grouping operands that share their first message
 
 The result accepts every operand; it accepts more only through step 3.
@@ -18,9 +19,9 @@ from core.model import Node
 from reconstruction.matcher import accepts
 
 
-def refine_alt_structure(operands, current_level):
+def refine_alt_structure(operands, current_level, nested=None):
 
-    structure = factor_operands(operands)
+    structure = factor_operands(operands, nested)
 
     # Safety net: never drop an observed operand.
     if all(accepts(structure, op) for op in operands):
@@ -182,15 +183,22 @@ def _size(seqs):
     return sum(len(s) for s in seqs)
 
 
-def _product_split(seqs):
+def _never(x, y):
+    return False
+
+
+def _product_split(seqs, nested=_never):
     """
     Best split of seqs into A . B (both with >= 2 members): every s in seqs
     is a + b with a in A, b in B, and the observed seqs fill at least
-    MIN_PRODUCT_DENSITY of A x B. Searched from both ends. Returns
-    (A, B) as ordered lists, or None.
+    MIN_PRODUCT_DENSITY of A x B. Searched from both ends. A cut never
+    falls between x and y when nested(x, y): y runs inside the call x
+    (sent by its receiver), so b cannot start with it. Returns (A, B) as
+    ordered lists, or None.
     """
-    best = _product_split_left(seqs)
-    rev = _product_split_left([s[::-1] for s in seqs])
+    best = _product_split_left(seqs, nested)
+    rev = _product_split_left([s[::-1] for s in seqs],
+                              lambda x, y: nested(y, x))
     if rev is not None:
         A, B = rev
         cand = ([b[::-1] for b in B], [a[::-1] for a in A])
@@ -199,7 +207,7 @@ def _product_split(seqs):
     return best
 
 
-def _product_split_left(seqs):
+def _product_split_left(seqs, nested):
     """Candidates for A: the prefix sets {a : a + t in S} of suffixes t."""
     S = set(seqs)
 
@@ -228,7 +236,8 @@ def _product_split_left(seqs):
             covered = True
             for s in seqs:
                 cuts = [i for i in range(len(s) + 1)
-                        if s[:i] in Aset and s[i:] in Bset]
+                        if s[:i] in Aset and s[i:] in Bset
+                        and not (0 < i < len(s) and nested(s[i - 1], s[i]))]
                 if not cuts:
                     covered = False
                     break
@@ -252,52 +261,53 @@ def _product_split_left(seqs):
     return None if best is None else (best[1], best[2])
 
 
-def factor_operands(operands):
-    """Structured node accepting every operand (None if all are empty)."""
+def factor_operands(operands, nested=None):
+    """Structured node accepting every operand (None if all are empty).
+    nested(x, y): y is a call made inside x (see _product_split)."""
     seqs = list(dict.fromkeys(tuple(o) for o in operands))
-    return _factor(seqs)
+    return _factor(seqs, nested or _never)
 
 
-def _factor(seqs):
+def _factor(seqs, nested):
     nonempty = [s for s in seqs if s]
     if not nonempty:
         return None
     if len(nonempty) == len(seqs):
-        return _factor_nonempty(seqs)
+        return _factor_nonempty(seqs, nested)
 
     # An empty operand can be one of the combinations of a product:
     # {(), a, b, ab} = opt(a) . opt(b)
-    split = _product_split(seqs)
+    split = _product_split(seqs, nested)
     if split:
         A, B = split
-        return _strict([_factor(A), _factor(B)])
+        return _strict([_factor(A, nested), _factor(B, nested)])
 
-    node = _factor_nonempty(nonempty)
+    node = _factor_nonempty(nonempty, nested)
     if not accepts(node, []):
         node = Node("opt", [node])
     return node
 
 
-def _factor_nonempty(seqs):
+def _factor_nonempty(seqs, nested):
     if len(seqs) == 1:
         return _strict(_seq(seqs[0]))
 
     prefix = _common_prefix(seqs)
     if prefix:
         rest = list(dict.fromkeys(s[len(prefix):] for s in seqs))
-        return _strict(_seq(prefix) + [_factor(rest)])
+        return _strict(_seq(prefix) + [_factor(rest, nested)])
 
     suffix = _common_suffix(seqs)
     if suffix:
         rest = list(dict.fromkeys(s[:len(s) - len(suffix)] for s in seqs))
-        return _strict([_factor(rest)] + _seq(suffix))
+        return _strict([_factor(rest, nested)] + _seq(suffix))
 
-    split = _product_split(seqs)
+    split = _product_split(seqs, nested)
     if split:
         A, B = split
-        return _strict([_factor(A), _factor(B)])
+        return _strict([_factor(A, nested), _factor(B, nested)])
 
     groups = {}
     for s in seqs:
         groups.setdefault(s[0], []).append(s)
-    return _alt([_factor(g) for g in groups.values()])
+    return _alt([_factor(g, nested) for g in groups.values()])

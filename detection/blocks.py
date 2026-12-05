@@ -38,11 +38,11 @@ def extend(seqs, occ, step, start_off):
     """The columns from start_off going step (+1 or -1) while every
     occurrence has a message there, stopping after MAX_VAR_RUN choice
     columns in a row, trimmed to end on a fixed column. A choice column
-    holding the message of the fixed column before it is a shift (one
-    occurrence repeats that message once more, d/_35), not a choice:
-    the block stops there."""
+    holding the message of a fixed column next to it is a shift (some
+    occurrences have one message more there: d/_35, c/_69), not a
+    choice: the block stops before it."""
     cols, off, var_run = [], start_off, 0
-    previous = seqs[occ[0][0]][occ[0][1] + start_off - step]
+    previous = {seqs[occ[0][0]][occ[0][1] + start_off - step]}
     while True:
         col = Counter()
         for t, i in occ:
@@ -50,15 +50,18 @@ def extend(seqs, occ, step, start_off):
             if not 0 <= j < len(seqs[t]):
                 return trim(cols)
             col[seqs[t][j]] += 1
+        col = set(col)
         if len(col) == 1:
+            if cols and len(cols[-1]) > 1 and col <= cols[-1]:
+                return trim(cols)
             var_run = 0
-            previous = next(iter(col))
         else:
             var_run += 1
-            if var_run > MAX_VAR_RUN or previous in col:
+            if var_run > MAX_VAR_RUN or (len(previous) == 1
+                                         and previous <= col):
                 return trim(cols)
-            previous = None
-        cols.append(set(col))
+        cols.append(col)
+        previous = col
         off += step
 
 
