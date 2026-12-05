@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import itertools
 import os
 import random
 import sys
@@ -340,11 +341,11 @@ class LoopTests(unittest.TestCase):
 
     def test_nested_call_after_its_caller(self):
         # loop(alt(1, 1 7, 2, 3)): 7 only ever follows 1, so 1 7 is a unit
-        body = [1, 7, 2, 1, 3, 1, 1, 7, 3, 2, 2, 1, 7, 1, 7, 3, 3, 1, 2,
-                1, 1, 7, 1, 3, 1, 7]
+        units = self.all_pairs([(1,), (1, 7), (2,), (3,)])
         objects = {0: 'F', 1: 'B', 2: 'D', 3: 'E', 6: 'G'}
-        group = [self.seg([0] + body[k:] + body[:k] + [6])
-                 for k in range(len(body)) if body[k] != 7]
+        group = [self.seg([0] + [x for u in units[k:] + units[:k] for x in u]
+                          + [6])
+                 for k in range(0, len(units), 3)]
         for seg in group:
             for m in seg:          # 7 is sent by B, the receiver of 1
                 m.senderObject = 'B' if m.identifier == 7 else 'A'
@@ -352,6 +353,22 @@ class LoopTests(unittest.TestCase):
                     objects[m.identifier]
         self.assertEqual(find_alt_loops(group),
                          [{(1,), (1, 7), (2,), (3,)}])
+
+    def test_fixed_sequence_of_choices_is_not_a_loop(self):
+        # G/_63: 2 B (X|13) Y B Z (B|10 9) 9, B = 2 3 4 5 (nested calls),
+        # X, Y, Z free in {6, 7, 8}. Nearly every pair of {6, 7, 8, B}
+        # occurs, but B never follows B although it is a third of the runs
+        objects = {2: ('A', 'B'), 3: ('B', 'C'), 4: ('C', 'D'), 5: ('D', 'E')}
+        block = [2, 3, 4, 5]
+        group = []
+        for x, y, z, last in itertools.product([6, 7, 8, 13], [6, 7, 8],
+                                               [6, 7, 8], [block, [10, 9]]):
+            seg = self.seg([2] + block + [x, y] + block + [z] + last + [9])
+            for m in seg:
+                m.senderObject, m.receiverObject = objects.get(
+                    m.identifier, ('A', 'X%d' % m.identifier))
+            group.append(seg)
+        self.assertEqual(find_alt_loops(group), [])
 
     def test_nested_loop_is_not_loop_over_alt(self):
         # loop(8 loop(9)): every pair occurs, but runs always start with 8

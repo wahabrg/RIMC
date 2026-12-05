@@ -34,6 +34,7 @@ Where the code differs from the paper (check before "fixing" either one):
   - S is strongly connected in the graph of consecutive pairs;
   - at least `MIN_ALT_LOOP_DENSITY` (0.8) of the S×S pairs are observed, self pairs included;
   - some trace has a run of 4 or more messages from S;
+  - no pair of S that never occurs consecutively inside the runs was expected `MAX_MISSING_EXPECTED` (5) or more times from the units' frequencies (`independent_choices`): a loop chooses each iteration independently, while units at fixed positions leave frequent pairs unseen. G/_63 (a fixed sequence of choices read as a loop) went from 0% to 100% precision;
   - every message of S opens some run and closes some run. This rejects `loop(a b)` and `loop(a loop(b))`. A unit that never opens (or closes) a run is excused when it is too rare for that to mean anything: expected at fewer than one run end, and under half the average share of a unit of S (`explained_ends`).
 
   Three refinements:

@@ -349,6 +349,29 @@ def explained_ends(comp, runs, seen):
     return True
 
 
+MAX_MISSING_EXPECTED = 5
+
+
+def independent_choices(comp, runs):
+    """
+    In loop(alt(S)) each iteration chooses independently of the one
+    before, so a pair of units inside the runs is seen about as often as
+    its units' frequencies predict. False when a pair never seen was
+    expected at least MAX_MISSING_EXPECTED times: the units sit at fixed
+    positions (alternatives in a fixed sequence, G/_63), not in a loop.
+    """
+    pairs = Counter((a[0], b[0]) for run in runs for a, b in zip(run, run[1:]))
+    total = sum(pairs.values())
+    if not total:
+        return True
+    outs, ins = Counter(), Counter()
+    for (a, b), n in pairs.items():
+        outs[a] += n
+        ins[b] += n
+    return all(outs[a] * ins[b] / total < MAX_MISSING_EXPECTED
+               for a in comp for b in comp if (a, b) not in pairs)
+
+
 MIN_TRIM_RUNS = 10
 
 
@@ -429,7 +452,7 @@ def find_alt_loops(segment_group):
             return False
         # any unit of S can open and close a run (loop(a loop(b)) has all
         # pairs too, but its runs always start with a)
-        return ends_explained(comp, runs)
+        return independent_choices(comp, runs) and ends_explained(comp, runs)
 
     return loop_cores(edges, accept)
 
@@ -712,6 +735,7 @@ def is_alt_loop(token_lists, edges, symbols):
     return (any(len(run) >= MIN_ITERATIONS for run in runs)
             and not fixed_count([[len(run) for run in r] for r in per_trace])
             and not shared_fixed_run(token_lists, symbols)
+            and independent_choices(symbols, runs)
             and ends_explained(symbols, runs))
 
 
