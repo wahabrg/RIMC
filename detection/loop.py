@@ -352,13 +352,15 @@ def explained_ends(comp, runs, seen):
 MAX_MISSING_EXPECTED = 5
 
 
-def independent_choices(comp, runs):
+def independent_choices(comp, runs, loops=()):
     """
     In loop(alt(S)) each iteration chooses independently of the one
     before, so a pair of units inside the runs is seen about as often as
     its units' frequencies predict. False when a pair never seen was
     expected at least MAX_MISSING_EXPECTED times: the units sit at fixed
     positions (alternatives in a fixed sequence, G/_63), not in a loop.
+    A loop collapsed at the level below (in loops) holds its whole run,
+    so it never follows itself: its self pair is left out (j/_73).
     """
     pairs = Counter((a[0], b[0]) for run in runs for a, b in zip(run, run[1:]))
     total = sum(pairs.values())
@@ -369,7 +371,15 @@ def independent_choices(comp, runs):
         outs[a] += n
         ins[b] += n
     return all(outs[a] * ins[b] / total < MAX_MISSING_EXPECTED
-               for a in comp for b in comp if (a, b) not in pairs)
+               for a in comp for b in comp
+               if (a, b) not in pairs
+               and not (a == b and len(a) == 1 and a[0] in loops))
+
+
+def collapsed_loops(segment_group):
+    """Identifiers of the loops collapsed at the level below."""
+    return {msg.identifier for seg in segment_group for msg in seg
+            if getattr(getattr(msg, "node", None), "operator", None) == "loop"}
 
 
 MIN_TRIM_RUNS = 10
@@ -452,8 +462,10 @@ def find_alt_loops(segment_group):
             return False
         # any unit of S can open and close a run (loop(a loop(b)) has all
         # pairs too, but its runs always start with a)
-        return independent_choices(comp, runs) and ends_explained(comp, runs)
+        return (independent_choices(comp, runs, loops)
+                and ends_explained(comp, runs))
 
+    loops = collapsed_loops(segment_group)
     return loop_cores(edges, accept)
 
 
@@ -724,7 +736,7 @@ def shared_fixed_run(token_lists, symbols):
     return False
 
 
-def is_alt_loop(token_lists, edges, symbols):
+def is_alt_loop(token_lists, edges, symbols, loops=()):
     """The tests of find_alt_loops (density, a long run, order freedom)
     plus: not a fixed count, not a run every trace shares."""
     pairs = sum((a, b) in edges for a in symbols for b in symbols)
@@ -735,7 +747,7 @@ def is_alt_loop(token_lists, edges, symbols):
     return (any(len(run) >= MIN_ITERATIONS for run in runs)
             and not fixed_count([[len(run) for run in r] for r in per_trace])
             and not shared_fixed_run(token_lists, symbols)
-            and independent_choices(symbols, runs)
+            and independent_choices(symbols, runs, loops)
             and ends_explained(symbols, runs))
 
 
@@ -783,7 +795,8 @@ def find_pattern_loops(segment_group, current_level, used=()):
         if len(group) < MIN_PATTERNS:
             continue
         symbols = {u for p in group for u in p}
-        if is_alt_loop(token_lists, edges, symbols):
+        if is_alt_loop(token_lists, edges, symbols,
+                       collapsed_loops(segment_group)):
             mark_alt_loop(segment_group, symbols, current_level, nested=False)
             taken |= {x for u in symbols for x in u}
             continue

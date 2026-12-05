@@ -37,8 +37,12 @@ def occurrences(seqs, gram):
 def extend(seqs, occ, step, start_off):
     """The columns from start_off going step (+1 or -1) while every
     occurrence has a message there, stopping after MAX_VAR_RUN choice
-    columns in a row, trimmed to end on a fixed column."""
+    columns in a row, trimmed to end on a fixed column. A choice column
+    holding the message of the fixed column before it is a shift (one
+    occurrence repeats that message once more, d/_35), not a choice:
+    the block stops there."""
     cols, off, var_run = [], start_off, 0
+    previous = seqs[occ[0][0]][occ[0][1] + start_off - step]
     while True:
         col = Counter()
         for t, i in occ:
@@ -48,10 +52,12 @@ def extend(seqs, occ, step, start_off):
             col[seqs[t][j]] += 1
         if len(col) == 1:
             var_run = 0
+            previous = next(iter(col))
         else:
             var_run += 1
-            if var_run > MAX_VAR_RUN:
+            if var_run > MAX_VAR_RUN or previous in col:
                 return trim(cols)
+            previous = None
         cols.append(set(col))
         off += step
 

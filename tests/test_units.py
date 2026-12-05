@@ -370,6 +370,17 @@ class LoopTests(unittest.TestCase):
             group.append(seg)
         self.assertEqual(find_alt_loops(group), [])
 
+    def test_collapsed_loop_never_follows_itself(self):
+        from detection.loop import independent_choices
+
+        # 1, 2 and 3 are loops collapsed at the level below: each holds
+        # its whole run, so no self pair, yet they form loop(alt(1, 2, 3))
+        units = [1, 2, 3, 1, 3, 2] * 10
+        run = [((u,), k, k + 1) for k, u in enumerate(units)]
+        comp = {(1,), (2,), (3,)}
+        self.assertFalse(independent_choices(comp, [run]))
+        self.assertTrue(independent_choices(comp, [run], loops={1, 2, 3}))
+
     def test_nested_loop_is_not_loop_over_alt(self):
         # loop(8 loop(9)): every pair occurs, but runs always start with 8
         group = [self.seg([8, 9, 9, 8, 8, 9]), self.seg([8, 8, 9, 8])]
@@ -646,6 +657,18 @@ class RecurringBlockTests(unittest.TestCase):
             [1, 2, 3, 9, 1, 2, 3, 8],
         )]
         self.assertFalse(find_recurring_block(segs, count()))
+
+    def test_shift_is_not_a_choice(self):
+        from detection.blocks import extend
+
+        # 1 2 3 then 3 or 4: one occurrence repeats 3 once more (d/_35),
+        # so the column after the fixed 3 is a shift, not alt(3, 4)
+        seqs = [[1, 2, 3, 3, 4, 5], [1, 2, 3, 4, 4, 5]] * 2
+        occ = [(t, 0) for t in range(4)]
+        self.assertEqual(extend(seqs, occ, 1, 3), [])
+        seqs = [[1, 2, 3, 7, 4, 5], [1, 2, 3, 8, 4, 5]] * 2
+        self.assertEqual(extend(seqs, occ, 1, 3), [{7, 8}, {4}, {5}])
+
 
 
 if __name__ == "__main__":
