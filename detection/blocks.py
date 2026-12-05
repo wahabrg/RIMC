@@ -37,9 +37,16 @@ def occurrences(seqs, gram):
 def extend(seqs, occ, step, start_off):
     """The columns from start_off going step (+1 or -1) while every
     occurrence has a message there, stopping after MAX_VAR_RUN choice
-    columns in a row, trimmed to end on a fixed column. A shift (some
-    occurrences have one message more there) is not a choice: the block
-    stops before it (see shifted)."""
+    columns in a row, trimmed to end on a fixed column.
+
+    A shift is not a choice: where some occurrences have one message more,
+    lining them up puts, next to a fixed message v, a column holding v
+    (from the others) and that one extra message. The block stops before
+    such a column: on the seed side when it holds the fixed message
+    before it (d/_35); on the outer side when it holds exactly v and one
+    other message (c/_69: 7 (7|17) 8; d/_94: X (X|M7) Y, an optional M7).
+    A column with two messages besides v is a choice that includes v
+    (i/_99: 4 (5|6|17) 6)."""
     cols, off, var_run = [], start_off, 0
     previous = {seqs[occ[0][0]][occ[0][1] + start_off - step]}
     while True:
@@ -51,9 +58,8 @@ def extend(seqs, occ, step, start_off):
             col[seqs[t][j]] += 1
         col = set(col)
         if len(col) == 1:
-            if (cols and len(cols[-1]) > 1 and col <= cols[-1]
-                    and shifted(seqs, occ, off, step, next(iter(col)))):
-                return trim(cols)
+            if cols and len(cols[-1]) == 2 and col <= cols[-1]:
+                return trim(cols)            # shift on the outer side
             var_run = 0
         else:
             var_run += 1
@@ -63,21 +69,6 @@ def extend(seqs, occ, step, start_off):
         cols.append(col)
         previous = col
         off += step
-
-
-def shifted(seqs, occ, off, step, v):
-    """
-    The choice column before the fixed column v at off holds v too: a
-    shift when every occurrence with another message there reads v twice
-    after it, as the others do (c/_69: 7 7 8 and 7 7 17 8, read from the
-    8). Without that (5 6 6 and 4 6 6 x), it is a real choice next to v.
-    """
-    for t, i in occ:
-        if seqs[t][i + off - step] != v:
-            j = i + off + step
-            if not (0 <= j < len(seqs[t]) and seqs[t][j] == v):
-                return False
-    return True
 
 
 def trim(cols):

@@ -691,9 +691,14 @@ class RecurringBlockTests(unittest.TestCase):
         # 3, then 4 4 or 5 4 4: the 5 is one message more (c/_69)
         seqs = [[1, 2, 3, 4, 4, 6], [1, 2, 3, 5, 4, 4]] * 2
         self.assertEqual(extend(seqs, occ, 1, 3), [])
-        # 3, then 4 4 or 5 4 6: a choice next to 4, no shift (i/_99)
-        seqs = [[1, 2, 3, 4, 4, 6], [1, 2, 3, 5, 4, 6]] * 2
-        self.assertEqual(extend(seqs, occ, 1, 3), [{4, 5}, {4}, {6}])
+        # 3, then 4 4 or 5 4 and something else: still one message more,
+        # whatever follows (d/_94: X (X|M7) Y)
+        seqs = [[1, 2, 3, 4, 4, 6], [1, 2, 3, 5, 4, 8]] * 2
+        self.assertEqual(extend(seqs, occ, 1, 3), [])
+        # 3, then 4, 5 or 7, then 4: a choice that includes 4 (i/_99)
+        seqs = [[1, 2, 3, 4, 4, 6], [1, 2, 3, 5, 4, 6], [1, 2, 3, 7, 4, 6],
+                [1, 2, 3, 4, 4, 6]]
+        self.assertEqual(extend(seqs, occ, 1, 3), [{4, 5, 7}, {4}, {6}])
 
 
 
